@@ -167,6 +167,11 @@ export async function migrate(db: Db) {
       await client.query("CREATE INDEX video_jobs_work ON video_jobs(next_poll_at) WHERE status IN ('pending','preparing','submitting','processing','downloading')");
       await client.query('INSERT INTO schema_migrations(version) VALUES(20)');
     }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=21')).rows.length) {
+      await client.query("ALTER TABLE video_jobs ADD COLUMN replace_voice boolean NOT NULL DEFAULT false, ADD COLUMN voice_id text, ADD COLUMN voice_name text, ADD COLUMN voice_status text NOT NULL DEFAULT 'off' CHECK(voice_status IN ('off','pending','converting','ready','skipped','uncertain')), ADD COLUMN voice_path text");
+      await client.query("CREATE TABLE video_preferences(owner_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, enabled boolean NOT NULL DEFAULT false, voice_id text, voice_name text)");
+      await client.query('INSERT INTO schema_migrations(version) VALUES(21)');
+    }
   });
 }
 export const schema = `

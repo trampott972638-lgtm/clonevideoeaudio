@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { LoaderCircle } from './icons';
+import { VideoVoiceControls, type VideoVoiceSettings } from './video-voice-controls';
 
-type VideoJob = { id: string; status: string; error: string | null; has_video: boolean; created_at: string };
+type VideoJob = { id: string; status: string; error: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null };
 type Limits = { enabled: boolean; maxVideoMB: number; maxImageMB: number; minSeconds: number; maxSeconds: number };
 const active = (job: VideoJob) => ['pending','preparing','submitting','processing','downloading'].includes(job.status);
 const labels: Record<string, string> = { pending: 'Na fila', preparing: 'Enviando para o Kling…', submitting: 'Iniciando geração…', processing: 'Criando seu vídeo…', downloading: 'Salvando seu vídeo…', completed: 'Vídeo pronto', failed: 'Não foi possível criar o vídeo', uncertain: 'Confira a geração na Replicate' };
@@ -10,6 +11,7 @@ const labels: Record<string, string> = { pending: 'Na fila', preparing: 'Enviand
 export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void }) {
   const [limits, setLimits] = useState<Limits | null>(null);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
+  const [voiceSettings,setVoiceSettings] = useState<VideoVoiceSettings | null>(null);
   const [video, setVideo] = useState<File | null>(null), [image, setImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
@@ -19,6 +21,7 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
   const alive = useRef(true);
   const revision = useRef(0);
   const form = useRef<HTMLFormElement>(null);
+  useEffect(() => { requestKey.current = crypto.randomUUID(); },[voiceSettings?.enabled,voiceSettings?.voiceId]);
   useEffect(() => {
     alive.current = true;
     let stopped = false, failures = 0;
@@ -53,6 +56,8 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
     inFlight.current = true; setBusy(true);
     try {
       const payload = new FormData(); payload.set('video', video); payload.set('image', image);
+      payload.set('replaceVoice',voiceSettings?.enabled ? '1' : '0');
+      if (voiceSettings?.enabled && voiceSettings.voiceId) payload.set('voiceId',voiceSettings.voiceId);
       await api('/videos', { method: 'POST', body: payload }, requestKey.current);
       if (!alive.current) return;
       // The server has accepted ownership of the files; keep the job visible even
@@ -73,6 +78,7 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
   };
   return <section className="video-panel">
     <div className="page-heading"><h1>Criar vídeo</h1></div>
+    <VideoVoiceControls disabled={busy || pending} onChange={setVoiceSettings} onSessionExpired={onSessionExpired} />
     <form className="video-form" ref={form} onSubmit={submit} aria-busy={busy}>
       <p className="video-help">O vídeo fornece os movimentos. A imagem define o personagem, a roupa e o cenário.</p>
       <label htmlFor="original-video">Vídeo original</label>
@@ -86,12 +92,14 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
       {loaded && !limits?.enabled && <p className="inline-error" role="status">A criação de vídeos aguarda a configuração da chave no servidor.</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
       {pollError && <p className="inline-error" role="alert">{pollError}</p>}
-      <button className="button primary" type="submit" disabled={!loaded || !limits?.enabled || !video || !image || busy || pending}>
+      <button className="button primary" type="submit" disabled={!loaded || !voiceSettings || !limits?.enabled || !video || !image || busy || pending}>
         {busy && <LoaderCircle className="spin" size={20} />}{busy ? 'Enviando…' : 'Criar vídeo'}
       </button>
     </form>
     {latest && <div className="video-result" aria-live="polite">
-      <p className={'video-status ' + latest.status}>{active(latest) && <LoaderCircle className="spin" size={20} />}{labels[latest.status] || latest.status}</p>
+      <p className={'video-status ' + latest.status}>{active(latest) && <LoaderCircle className="spin" size={20} />}{latest.status === 'uncertain' && latest.voice_status === 'uncertain' ? 'Confira a conversão na ElevenLabs' : latest.status === 'preparing' && latest.voice_status === 'converting' ? 'Trocando a voz do vídeo…' : labels[latest.status] || latest.status}</p>
+      {latest.voice_status === 'skipped' && <p className="video-help">O vídeo não tinha áudio. Nenhuma conversão de voz foi realizada.</p>}
+      {latest.status === 'completed' && latest.voice_status === 'ready' && <p className="video-help">Voz aplicada: {latest.voice_name}</p>}
       {latest.error && <p className="inline-error" role="alert">{latest.error}</p>}
       {latest.has_video && <>
         <video key={latest.id} controls playsInline preload="metadata" src={`/api/videos/${latest.id}/video`} aria-label="Vídeo criado" onError={() => setMediaError('Não foi possível reproduzir o vídeo. Tente baixá-lo ou recarregue a página.')} />

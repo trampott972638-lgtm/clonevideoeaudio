@@ -5,6 +5,7 @@ import type { ElevenLabs } from './elevenlabs.js';
 import { dataPath } from './audio.js';
 import { AppError } from './errors.js';
 import type { Zap } from './zap.js';
+import { videoVoiceFiles } from './video-voice.js';
 
 export class UserDeletion {
   private running = new Set<string>();
@@ -45,6 +46,7 @@ export class UserDeletion {
       for (const video of (await this.db.query('SELECT id,video_path,image_path,output_path FROM video_jobs WHERE owner_id=$1', [owner])).rows) {
         add(video.video_path); add(video.image_path); add(video.output_path);
         add(`outputs/video-${video.id}.mp4`); add(`outputs/video-${video.id}.mp4.part`);
+        for (const file of videoVoiceFiles(video.id)) add(file);
       }
       for (const row of voices.rows) add(row.sample_path);
       for (const row of samples.rows) add(row.file_path);

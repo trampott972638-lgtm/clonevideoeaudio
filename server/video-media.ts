@@ -14,7 +14,7 @@ async function inspect(c: Config, file: string, image: boolean) {
     const info = JSON.parse(stdout);
     const stream = info.streams?.find((s: any) => s.codec_type === 'video');
     if (!stream || !Number.isFinite(stream.width) || !Number.isFinite(stream.height)) throw new Error();
-    return { ...stream, duration: Number(info.format?.duration) };
+    return { ...stream, duration: Number(info.format?.duration), hasAudio: info.streams.some((s: any) => s.codec_type === 'audio') };
   } catch { throw new AppError(422, image ? 'Imagem inválida. Envie uma foto JPG ou PNG.' : 'Vídeo inválido. Envie um arquivo MP4 ou MOV.'); }
 }
 
@@ -27,6 +27,10 @@ export async function validateVideo(c: Config, file: string, orientation = c.KLI
   if (Math.min(info.width, info.height) < 340 || Math.max(info.width, info.height) > 3850)
     throw new AppError(422, 'O vídeo deve ter lado menor de pelo menos 340 px e lado maior de até 3850 px.');
   return info.duration as number;
+}
+
+export async function videoHasAudio(c: Config, file: string): Promise<boolean> {
+  return (await inspect(c, file, false)).hasAudio;
 }
 
 export async function validateImage(c: Config, file: string) {

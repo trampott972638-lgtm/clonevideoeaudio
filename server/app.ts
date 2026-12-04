@@ -194,7 +194,7 @@ export function createApp(
     next();
   });
   app.use("/api/zap", zap.routes());
-  app.use('/api/videos', videoRoutes(db, c));
+  app.use('/api/videos', videoRoutes(db, c, zap));
   app.get("/api/voices", async (_req, res) => {
     const { rows } = await db.query(
       `SELECT id,name,elevenlabs_id,status,duration_seconds,created_at,adjust_text,sample_path IS NOT NULL AS has_sample,

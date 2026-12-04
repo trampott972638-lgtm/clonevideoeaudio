@@ -17,7 +17,11 @@ try {
   await migrate(db);
   const api = new ElevenLabs(c.ELEVENLABS_API_KEY),
     worker = startWorker(db, c, api);
-  const videoWorker = startVideoWorker(db, c);
+  const zap = new Zap(db, c, api);
+  const videoWorker = startVideoWorker(db, c, undefined, {
+    allowed: (owner,voice) => zap.allowed(owner,voice),
+    convertVoice: (voice,input,output) => api.convertVoice(voice,input,output),
+  });
   videoWorker.done.catch(() => {
     console.error('Worker de vídeos indisponível. Verifique o banco e reinicie o serviço.');
     process.exit(1);
@@ -28,7 +32,6 @@ try {
     );
     process.exit(1);
   });
-  const zap = new Zap(db, c, api);
   await zap.start();
   const server = createApp(db, c, api, worker.isHealthy, zap).listen(
     c.PORT,

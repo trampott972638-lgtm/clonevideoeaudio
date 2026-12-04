@@ -16,6 +16,8 @@ import { ElevenLabs } from '../server/elevenlabs.js';
 import { newSession, cookieName } from '../server/auth.js';
 import { videoTick } from '../server/video-worker.js';
 import type { VideoProvider } from '../server/kling.js';
+import { Zap } from '../server/zap.js';
+import { encodeOgg } from '../server/audio.js';
 
 const root = await mkdtemp(path.join(tmpdir(),'vox-create-video-browser-'));
 const {db,engine} = await testDb();
@@ -27,7 +29,22 @@ await exec(c.FFMPEG_PATH,['-v','error','-f','lavfi','-i','color=c=blue:s=360x360
 const owner = randomUUID();
 await db.query("INSERT INTO users(id,username,name,password_hash) VALUES($1,'videobrowser','Video','unused')",[owner]);
 const session = await newSession(db,{role:'user',userId:owner});
-const server = createApp(db,c,new ElevenLabs('fake',async () => { throw new Error('Audio provider must not be used'); })).listen(0,'127.0.0.1');
+await exec(c.FFMPEG_PATH,['-v','error','-i',video,'-map','0:a:0','-c:a','libmp3lame','-y',path.join(root,'voice.mp3')]);
+await encodeOgg(c,path.join(root,'voice.mp3'),path.join(root,'demo.ogg'));
+const voiceAudio=await readFile(path.join(root,'voice.mp3')),demo=await readFile(path.join(root,'demo.ogg'));
+let voiceConversions=0;
+const speech=new ElevenLabs('fake',async (url) => {
+  const address=new URL(String(url));
+  if(address.pathname==='/v2/voices') return Response.json({voices:[{voice_id:'mine',name:'Minha voz teste',category:'cloned'},{voice_id:'premade',name:'Voz pronta teste',category:'premade'}],has_more:false});
+  if(address.pathname==='/v1/voice-changer/mine') {voiceConversions++;return new Response(new Uint8Array(voiceAudio),{headers:{'content-type':'audio/mpeg'}});}
+  throw new Error('Unexpected audio API; no TTS should be called');
+});
+await db.query("INSERT INTO voices(id,owner_id,name,elevenlabs_id,status) VALUES($1,$2,'Minha voz teste','mine','ready')",[randomUUID(),owner]);
+await db.query("INSERT INTO zap_previews(id,owner_id,voice_id,audio_path,status,audio_data) VALUES($1,$2,'mine','unused.ogg','ready',$3)",[randomUUID(),owner,demo]);
+await db.query("INSERT INTO zap_public_previews(id,voice_id,status,audio_data) VALUES($1,'premade','ready',$2)",[randomUUID(),demo]);
+const zap=new Zap(db,c,speech);
+const voiceServices={allowed:(id:string,voice:string) => zap.allowed(id,voice),convertVoice:(id:string,input:string,output:string) => speech.convertVoice(id,input,output)};
+const server = createApp(db,c,speech,()=>true,zap).listen(0,'127.0.0.1');
 await new Promise<void>(resolve => server.once('listening',resolve));
 const origin = 'http://127.0.0.1:' + (server.address() as {port:number}).port; c.APP_ORIGIN = origin;
 const executablePath = process.env.CHROME_PATH || ['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
@@ -46,7 +63,8 @@ try {
   await page.goto(origin); await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
   await page.getByRole('heading',{name:'Criar vídeo'}).waitFor();
   assert.equal(await page.locator('.video-panel input[type=file]').count(),2);
-  assert.equal(await page.locator('.video-panel button').count(),1);
+  assert.equal(await page.locator('.video-form button').count(),1);
+  assert.equal(await page.getByRole('switch',{name:'Troca de voz'}).getAttribute('aria-checked'),'false');
   const create = page.locator('.video-panel').getByRole('button',{name:'Criar vídeo',exact:true});
   assert.equal(await create.isDisabled(),true);
   await page.getByLabel('Vídeo original',{exact:true}).setInputFiles(video);
@@ -82,8 +100,36 @@ try {
   await page.reload(); await page.getByRole('button',{name:'Abrir menu'}).click();
   await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
   await page.getByText('Vídeo pronto',{exact:true}).waitFor();
-  assert.equal(creates,1); assert.deepEqual(errors,[]);
-  console.log('PASS: desktop/mobile, two inputs, queue, navigation/reload recovery, real MP4 playback and download; one simulated paid creation.');
+  assert.equal(creates,1);assert.equal(voiceConversions,0);
+  await page.getByRole('switch',{name:'Troca de voz'}).click();
+  await page.waitForFunction(() => document.querySelector('[role=switch]')?.getAttribute('aria-checked')==='true');
+  const change=page.getByRole('button',{name:'Trocar voz',exact:true});
+  assert.equal(await change.evaluate(node => getComputedStyle(node).backgroundColor),'rgb(124, 58, 237)');
+  await change.click();const picker=page.getByRole('dialog',{name:'Trocar voz',exact:true});await picker.waitFor();
+  await picker.getByRole('tab',{name:/Vozes prontas/}).click();await picker.getByText('Voz pronta teste',{exact:true}).waitFor();
+  await picker.getByRole('tab',{name:/Minhas vozes/}).click();await picker.getByLabel('Minha voz teste',{exact:true}).check();
+  await picker.getByRole('button',{name:'Ouvir demonstração de Minha voz teste',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector<HTMLAudioElement>('.zap-voice audio')?.paused===false);
+  await picker.getByRole('button',{name:'Pausar demonstração de Minha voz teste',exact:true}).click();
+  await page.screenshot({path:'test-results/create-video-voices-mobile.png',fullPage:true});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth>window.innerWidth),false);
+  await page.setViewportSize({width:1365,height:1000});await page.screenshot({path:'test-results/create-video-voices-desktop.png',fullPage:true});
+  await picker.getByRole('button',{name:'Salvar voz',exact:true}).click();await picker.waitFor({state:'hidden'});
+  await page.getByText('Troca ativada · Minha voz teste',{exact:true}).waitFor();
+  await page.reload();await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
+  await page.getByText('Troca ativada · Minha voz teste',{exact:true}).waitFor();
+  await page.getByLabel('Vídeo original',{exact:true}).setInputFiles(video);await page.getByLabel('Imagem de referência',{exact:true}).setInputFiles(image);
+  const next=page.waitForResponse(response => response.url().endsWith('/api/videos') && response.request().method()==='POST');
+  await page.locator('.video-form').getByRole('button',{name:'Criar vídeo',exact:true}).click();assert.equal((await next).status(),202);
+  await videoTick(db,c,remote,voiceServices);assert.equal(voiceConversions,1);
+  await db.query('UPDATE video_jobs SET next_poll_at=now()');
+  await videoTick(db,c,{...remote,get:async () => ({id:'remote123',status:'succeeded',output:'https://replicate.delivery/video.mp4'})},voiceServices);
+  await page.getByText('Voz aplicada: Minha voz teste',{exact:true}).waitFor();
+  await page.waitForFunction(() => {const player=document.querySelector('video');return !!player && player.readyState>=1 && player.duration>=3;});
+  await page.getByRole('switch',{name:'Troca de voz'}).click();
+  await page.getByText('Troca desativada · o áudio original será mantido.',{exact:true}).waitFor();
+  assert.equal(creates,2);assert.equal(voiceConversions,1);assert.deepEqual(errors,[]);
+  console.log('PASS: desktop/mobile, native shared voice picker, purple button, saved demos, saved selection/toggle, disabled path zero STS, enabled path one STS, queue/reload, MP4 playback/download.');
 } finally {
   await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); await engine.close(); await rm(root,{recursive:true,force:true});
 }

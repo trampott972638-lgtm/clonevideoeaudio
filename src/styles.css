@@ -14,6 +14,10 @@
   --blue: #447ffc;
 }
 .video-panel { max-width: 760px; }
+.video-voice-controls { margin-bottom: 24px; }
+.video-voice-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.button.video-voice-toggle.is-on { background: #4c1d95; border-color: #8b5cf6; color: #fff; }
+.video-picker-error { padding: 0 28px; }
 .video-form, .video-result { padding: 26px; border: 1px solid var(--border); border-radius: 10px; background: #131a25; }
 .video-help { color: var(--muted); font-size: 15px; line-height: 1.65; margin-top: 9px; }
 .video-form > .button { margin-top: 26px; }

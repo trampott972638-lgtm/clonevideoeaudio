@@ -22,6 +22,18 @@ Modelos suportados: `kwaivgi/kling-v3-motion-control` e `kwaivgi/kling-v2.6-moti
 
 ## Operação
 
+### Troca opcional de voz
+
+O botão **Ativar troca de voz / Desativar troca de voz** começa desligado. **Trocar voz** utiliza o mesmo componente roxo, catálogo, abas e demonstrações salvas do Zap. A seleção e o botão são salvos por usuário, separadamente da preferência do Zap; a primeira abertura pode aproveitar a voz já selecionada no Zap.
+
+Quando ativado e o vídeo tem áudio, a extração em Opus mono/48 kHz segue a preparação das gravações do Zap. O worker chama o mesmo `ElevenLabs.convertVoice` (`eleven_multilingual_sts_v2`, velocidade 1), sem transcrição, ajuste de texto ou TTS. Mantém as pausas do áudio de entrada, sem `atempo`, mudança de tom ou filtros de volume. A voz convertida é persistida antes do envio ao Kling e depois substitui a faixa de áudio inteira no MP4 final; os pacotes de vídeo são copiados sem recodificação. Pequenas sobras de codificação são limitadas à duração do vídeo com silêncio no final, sem esticar fala. Divergências grandes de duração interrompem a finalização para evitar cortes e dessincronia.
+
+Quando desativado, o fluxo anterior permanece e nenhuma chamada de conversão é feita. Vídeos sem faixa de áudio seguem sem conversão mesmo com a opção ligada. Quando ligado, há consumo adicional de créditos na ElevenLabs, usando a chave já configurada; nenhuma variável nova é necessária. Música e ruídos misturados à voz continuam sujeitos ao comportamento do mesmo conversor do Zap; não há separação nova de voz e fundo.
+
+A migração aditiva 21 acrescenta preferências e checkpoints de conversão. Modelo, voz e opção são fotografados no envio: mudar a seleção depois não altera trabalhos em andamento. Falhas posteriores de upload, consulta ou montagem reutilizam o áudio já pago. Uma resposta incerta da conversão nunca é reenviada automaticamente; após reinício, somente o MP3 validado e confirmado no disco é reutilizado.
+
+Os testes de ritmo usam faixas sintéticas com trechos sonoros e silêncios conhecidos, conversão simulada para outra frequência e extração do áudio final, comparando duração, posições das pausas e integridade dos frames de vídeo. Isso verifica o encadeamento e a montagem; a fidelidade perceptiva da ElevenLabs/Kling exige uma geração real com credenciais e saldo.
+
 - Migração aditiva 20 e fila própria `video_jobs`; fila de áudio permanece independente.
 - Sessão, CSRF e isolamento por proprietário em listagem, envio, reprodução e download. Um trabalho ativo por usuário, até `MAX_VIDEO_JOBS` no total.
 - Upload em disco, validação real com FFprobe, envio autenticado à Files API e criação assíncrona. Nenhum arquivo de entrada precisa ficar público no seu site.
