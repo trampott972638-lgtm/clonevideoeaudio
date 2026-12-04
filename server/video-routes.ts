@@ -12,8 +12,9 @@ import { uploadStorage } from './upload.js';
 import { AppError } from './errors.js';
 import { validateVideo, validateImage, videoHasAudio } from './video-media.js';
 import type { Zap } from './zap.js';
+import { videoVoiceFiles } from './video-voice.js';
 
-const fields = 'id,status,error,duration_seconds,created_at,finished_at,replace_voice,voice_status,voice_name,output_path IS NOT NULL AS has_video';
+const fields = 'id,status,error,warning,duration_seconds,output_duration_seconds,created_at,finished_at,replace_voice,voice_status,voice_name,output_path IS NOT NULL AS has_video';
 const voiceId = z.string().regex(/^[\w-]+$/).max(200);
 async function digest(file: string) {
   const hash = createHash('sha256');
@@ -37,10 +38,10 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
   router.get('/library',async (req,res) => {
     const before = req.query.before === undefined ? null : z.uuid().parse(req.query.before);
     const owner = res.locals.userId;
-    if (before && !(await db.query("SELECT id FROM video_jobs WHERE id=$1 AND owner_id=$2 AND status='completed' AND output_path IS NOT NULL",[before,owner])).rows.length)
+    if (before && !(await db.query("SELECT id FROM video_jobs WHERE id=$1 AND owner_id=$2 AND status='completed' AND (output_path IS NOT NULL OR deleted_at IS NOT NULL)",[before,owner])).rows.length)
       throw new AppError(404,'Vídeo não encontrado.');
     const {rows} = await db.query(`SELECT ${fields},COALESCE(finished_at,created_at) AS saved_at FROM video_jobs
-      WHERE owner_id=$1 AND status='completed' AND output_path IS NOT NULL
+      WHERE owner_id=$1 AND status='completed' AND output_path IS NOT NULL AND deleted_at IS NULL
       AND ($2::uuid IS NULL OR (COALESCE(finished_at,created_at),id)<(SELECT COALESCE(finished_at,created_at),id FROM video_jobs WHERE id=$2 AND owner_id=$1))
       ORDER BY COALESCE(finished_at,created_at) DESC,id DESC LIMIT 13`,[owner,before]);
     const videos = rows.slice(0,12),hasMore=rows.length>12;
@@ -68,7 +69,7 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
     res.json({enabled:body.enabled,voiceId:voice?.id || null,voiceName:voice?.name || null});
   });
   router.get('/', async (_req, res) => {
-    const result = await db.query(`SELECT ${fields} FROM video_jobs WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 20`, [res.locals.userId]);
+    const result = await db.query(`SELECT ${fields} FROM video_jobs WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 20`, [res.locals.userId]);
     res.json(result.rows);
   });
   router.post('/', async (req, res, next) => {
@@ -128,9 +129,29 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
     }
   }
 
+  router.delete('/:id', async (req,res) => {
+    const id = z.uuid().parse(req.params.id);
+    const job = await transaction(db,async client => {
+      await client.query('SELECT pg_advisory_xact_lock(827418)');
+      const row = (await client.query('SELECT * FROM video_jobs WHERE id=$1 AND owner_id=$2 FOR UPDATE',[id,res.locals.userId])).rows[0];
+      if (!row) throw new AppError(404,'Vídeo não encontrado.');
+      if (row.status !== 'completed') throw new AppError(409,'Somente vídeos prontos podem ser apagados.');
+      // Keep the request key so retrying an old upload never generates/charges again.
+      // Hide the result before unlinking; retain paths until cleanup succeeds.
+      await client.query('UPDATE video_jobs SET deleted_at=COALESCE(deleted_at,now()) WHERE id=$1',[id]);
+      return row;
+    });
+    const files = new Set([job.output_path,job.video_path,job.image_path,job.voice_path,
+      `outputs/video-${id}.mp4.part`,...videoVoiceFiles(id)].filter(Boolean) as string[]);
+    try { await Promise.all([...files].map(file => rm(dataPath(c,file),{force:true}))); }
+    catch { throw new AppError(503,'Não foi possível remover o arquivo do vídeo. Tente apagar novamente.'); }
+    await db.query('UPDATE video_jobs SET output_path=NULL,voice_path=NULL WHERE id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL',[id,res.locals.userId]);
+    res.sendStatus(204);
+  });
+
   router.get('/:id/video', async (req, res, next) => {
     const id = z.uuid().parse(req.params.id);
-    const job = (await db.query('SELECT status,output_path FROM video_jobs WHERE id=$1 AND owner_id=$2', [id, res.locals.userId])).rows[0];
+    const job = (await db.query('SELECT status,output_path FROM video_jobs WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL', [id, res.locals.userId])).rows[0];
     if (!job) throw new AppError(404, 'Vídeo não encontrado.');
     if (job.status !== 'completed' || !job.output_path) throw new AppError(409, 'O vídeo ainda não está disponível.');
     const complete = (error?: Error) => {

@@ -14,6 +14,9 @@ export type VideoVoiceServices = {
 };
 
 export async function recoverVideoJobs(db: Db, c?: Config) {
+  // Recover the already-paid output rejected by the old duration policy. This
+  // resumes only the existing download, never uploads or creates a prediction.
+  await db.query("UPDATE video_jobs SET status='downloading',attempts=0,next_poll_at=now(),error=NULL WHERE status='failed' AND deleted_at IS NULL AND remote_id IS NOT NULL AND remote_output IS NOT NULL AND error LIKE 'O Kling retornou %'");
   for (const job of (await db.query("SELECT id,duration_seconds FROM video_jobs WHERE voice_status='converting' AND status='preparing'")).rows) {
     const saved = c ? await recoverConvertedVoice(c,job.id,job.duration_seconds) : null;
     if (saved) await db.query("UPDATE video_jobs SET voice_status='ready',voice_path=$2 WHERE id=$1",[job.id,saved]);
@@ -83,13 +86,30 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
       const relative = `outputs/video-${job.id}.mp4`;
       const temporary = dataPath(c, relative + '.part');
       await provider.download(job.remote_output, temporary);
-      await validateResult(c, temporary, job.duration_seconds);
+      const outputDuration = await validateResult(c, temporary);
+      const durationChanged = Math.abs(outputDuration-job.duration_seconds)>0.12;
+      const seconds = (value:number) => value.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+      let warning: string|null = durationChanged
+        ? `O Kling gerou ${seconds(outputDuration)} s de um original de ${seconds(job.duration_seconds)} s. Este é o resultado recebido, disponível para assistir e baixar.` : null;
       if (job.replace_voice && job.voice_status === 'ready') {
-        await muxVideoVoice(c,temporary,dataPath(c,job.voice_path),job.id,job.duration_seconds);
-        await validateResult(c,temporary,job.duration_seconds);
+        if (durationChanged) {
+          // The model may extract a different motion interval, not necessarily
+          // the beginning. Do not guess an audio offset or cut/stretch speech.
+          warning += ' A troca de voz não foi aplicada porque as durações diferem; o áudio recebido do Kling foi mantido.';
+          job.voice_status='skipped';
+        } else {
+          try {
+            await muxVideoVoice(c,temporary,dataPath(c,job.voice_path),job.id,outputDuration);
+          } catch {
+            // Optional voice postprocessing must not discard a paid video.
+            warning='O vídeo foi salvo, mas não foi possível aplicar a troca de voz. O áudio recebido do Kling foi mantido.';
+            job.voice_status='skipped';
+          }
+        }
+        await validateResult(c,temporary,outputDuration);
       }
       await rename(temporary, dataPath(c, relative));
-      await db.query("UPDATE video_jobs SET status='completed',output_path=$2,remote_output=NULL,error=NULL,finished_at=now() WHERE id=$1", [job.id, relative]);
+      await db.query("UPDATE video_jobs SET status='completed',output_path=$2,remote_output=NULL,error=NULL,warning=$3,output_duration_seconds=$4,voice_status=$5,finished_at=now() WHERE id=$1", [job.id, relative,warning,outputDuration,job.voice_status]);
       await cleanupInputs(c, job);
       await cleanupVideoVoice(c,job.id);
     } catch (error) {

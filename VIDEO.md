@@ -52,6 +52,10 @@ Regressão: `tests/video-duration.test.ts` usa entrada real de 16 s, saída de 1
 
 O menu **Vídeos** mostra automaticamente os trabalhos concluídos da conta, incluindo os vídeos criados antes da atualização. Reutiliza os arquivos já salvos em `DATA_DIR/outputs`, sem nova geração ou cópia. Reprodução e download usam o mesmo componente da tela Criar vídeo. A lista atualiza a cada cinco segundos quando aberta e permite carregar todos os vídeos antigos em páginas de 12, sem o limite de 20 da lista de tarefas recentes. O catálogo e os arquivos continuam isolados por usuário e funcionam mesmo sem saldo ou chave de geração configurada.
 
+### Apagar vídeos prontos
+
+Os vídeos prontos oferecem **Apagar vídeo**, com confirmação, tanto na biblioteca quanto no resultado da criação. A exclusão remove os arquivos locais e oculta o item das listas e dos endereços de reprodução/download. Somente a conta proprietária pode apagar um vídeo concluído; pedidos em andamento são preservados. A migração aditiva 23 mantém uma marca de exclusão e a chave original do pedido para impedir que repetir um upload antigo gere outra cobrança. Falhas na remoção física podem ser repetidas sem perder as referências dos arquivos. A paginação continua funcionando quando seu vídeo de referência é apagado.
+
 ### Troca opcional de voz
 
 O botão **Ativar troca de voz / Desativar troca de voz** começa desligado. **Trocar voz** utiliza o mesmo componente roxo, catálogo, abas e demonstrações salvas do Zap. A seleção e o botão são salvos por usuário, separadamente da preferência do Zap; a primeira abertura pode aproveitar a voz já selecionada no Zap.

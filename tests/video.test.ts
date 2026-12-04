@@ -186,7 +186,33 @@ test('video: real multipart validation, durable Kling workflow, authorization an
       const newlyReady=await insert(owner);
       assert.equal((await (await request('/library')).json()).videos[0].id,newlyReady);
       assert.equal((await (await request('/library?before='+one.nextCursor)).json()).videos[0].id,two.videos[0].id,'newly finished jobs do not duplicate/skip older pages');
+      assert.equal((await request('/'+one.nextCursor,{method:'DELETE'})).status,204);
+      const afterDelete=await request('/library?before='+one.nextCursor);
+      assert.equal(afterDelete.status,200,'a deleted pagination anchor still allows loading older videos');
+      assert.deepEqual((await afterDelete.json()).videos.map((v:{id:string}) => v.id),two.videos.map((v:{id:string}) => v.id));
     } finally {c.REPLICATE_API_TOKEN=token;await clear();}
+  });
+  await t.test('delete completed videos: ownership, CSRF, physical cleanup, hidden history and retained paid request key',async () => {
+    const id=await enqueue();await videoTick(db,c,provider());const saved=await row(id);
+    assert.equal(saved.status,'completed');assert.ok((await readFile(dataPath(c,saved.output_path))).length);
+    assert.equal((await request('/'+id,{method:'DELETE'},b)).status,404);
+    assert.equal((await request('/'+id,{method:'DELETE'},admin)).status,403);
+    assert.equal((await request('/'+id,{method:'DELETE',headers:{'x-csrf-token':'wrong'}})).status,403);
+    assert.equal((await row(id)).deleted_at,null);
+    const pending=await enqueue();
+    assert.equal((await request('/'+pending,{method:'DELETE'})).status,409);
+    assert.equal((await row(pending)).status,'pending');
+    assert.equal((await request('/'+id,{method:'DELETE'})).status,204);
+    assert.ok((await row(id)).deleted_at);assert.equal((await row(id)).output_path,null);
+    await assert.rejects(readFile(dataPath(c,saved.output_path)),{code:'ENOENT'});
+    assert.equal((await request('/'+id+'/video')).status,404);
+    assert.equal((await (await request('')).json()).some((job:{id:string}) => job.id===id),false);
+    assert.equal((await (await request('/library')).json()).videos.some((job:{id:string}) => job.id===id),false);
+    assert.equal((await request('/'+id,{method:'DELETE'})).status,204,'deletion retries are harmless');
+    const oldUpload=await request('',{method:'POST',body:form()},a,saved.request_key);
+    assert.equal(oldUpload.status,200);assert.equal((await oldUpload.json()).id,id,'retrying an old request cannot recreate a deleted paid video');
+    assert.ok((await row(id)).deleted_at);
+    await clear();
   });
   await t.test('restarts resume known predictions and downloads without another paid creation', async () => {
     const id = await enqueue(); let creates = 0;

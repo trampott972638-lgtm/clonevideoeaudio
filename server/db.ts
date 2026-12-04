@@ -184,6 +184,14 @@ export async function migrate(db: Db) {
       await client.query('CREATE INDEX environment_jobs_owner ON environment_jobs(owner_id,created_at DESC)');
       await client.query('INSERT INTO schema_migrations(version) VALUES(22)');
     }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=23')).rows.length) {
+      await client.query('ALTER TABLE video_jobs ADD COLUMN deleted_at timestamptz');
+      await client.query('INSERT INTO schema_migrations(version) VALUES(23)');
+    }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=24')).rows.length) {
+      await client.query('ALTER TABLE video_jobs ADD COLUMN warning text, ADD COLUMN output_duration_seconds double precision');
+      await client.query('INSERT INTO schema_migrations(version) VALUES(24)');
+    }
   });
 }
 export const schema = `

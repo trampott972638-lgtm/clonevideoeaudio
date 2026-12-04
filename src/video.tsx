@@ -4,7 +4,7 @@ import { LoaderCircle } from './icons';
 import { VideoVoiceControls, type VideoVoiceSettings } from './video-voice-controls';
 import { SavedVideo } from './saved-video';
 
-type VideoJob = { id: string; status: string; error: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null };
+type VideoJob = { id: string; status: string; error: string | null; warning?: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null };
 type Limits = { enabled: boolean; maxVideoMB: number; maxImageMB: number; minSeconds: number; maxSeconds: number };
 const active = (job: VideoJob) => ['pending','preparing','submitting','processing','downloading'].includes(job.status);
 const labels: Record<string, string> = { pending: 'Na fila', preparing: 'Enviando para o Kling…', submitting: 'Iniciando geração…', processing: 'Criando seu vídeo…', downloading: 'Salvando seu vídeo…', completed: 'Vídeo pronto', failed: 'Não foi possível criar o vídeo', uncertain: 'Confira a geração na Replicate' };
@@ -98,10 +98,12 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
     </form>
     {latest && <div className="video-result" aria-live="polite">
       <p className={'video-status ' + latest.status}>{active(latest) && <LoaderCircle className="spin" size={20} />}{latest.status === 'uncertain' && latest.voice_status === 'uncertain' ? 'Confira a conversão na ElevenLabs' : latest.status === 'preparing' && latest.voice_status === 'converting' ? 'Trocando a voz do vídeo…' : labels[latest.status] || latest.status}</p>
-      {latest.voice_status === 'skipped' && <p className="video-help">O vídeo não tinha áudio. Nenhuma conversão de voz foi realizada.</p>}
+      {latest.voice_status === 'skipped' && !latest.warning && <p className="video-help">O vídeo não tinha áudio. Nenhuma conversão de voz foi realizada.</p>}
       {latest.status === 'completed' && latest.voice_status === 'ready' && <p className="video-help">Voz aplicada: {latest.voice_name}</p>}
       {latest.error && <p className="inline-error" role="alert">{latest.error}</p>}
-      {latest.has_video && <SavedVideo key={latest.id} id={latest.id} />}
+      {latest.warning && <p className="video-warning" role="status">{latest.warning}</p>}
+      {latest.has_video && <SavedVideo key={latest.id} id={latest.id} onSessionExpired={onSessionExpired}
+        onDeleted={() => {revision.current++;setJobs(previous => previous.filter(job => job.id!==latest.id));}} />}
     </div>}
   </section>;
 }

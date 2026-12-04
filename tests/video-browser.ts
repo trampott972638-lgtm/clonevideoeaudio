@@ -170,6 +170,28 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===27);
   assert.equal(await page.getByRole('button',{name:'Carregar mais',exact:true}).count(),0);
   assert.equal(creates,2);assert.equal(voiceConversions,1);assert.deepEqual(errors,[]);
+  // Delete a unique generated output (fixture rows intentionally share the older file).
+  const newest=(await db.query("SELECT id,output_path FROM video_jobs WHERE owner_id=$1 AND status='completed' ORDER BY created_at DESC LIMIT 1",[owner])).rows[0];
+  // The fixture rows were inserted later, so select the completed output that is not shared.
+  const unique=(await db.query("SELECT id,output_path FROM video_jobs WHERE owner_id=$1 AND status='completed' AND output_path<>$2 LIMIT 1",[owner,originalSaved])).rows[0];
+  assert.ok(newest);assert.ok(unique);
+  const card=page.locator('.saved-video-card').filter({has:page.locator(`video[src="/api/videos/${unique.id}/video"]`)});
+  await card.getByRole('button',{name:'Apagar vídeo',exact:true}).click();
+  await card.getByRole('button',{name:'Cancelar',exact:true}).click();
+  assert.equal(await card.count(),1);
+  await card.getByRole('button',{name:'Apagar vídeo',exact:true}).click();
+  const deletedResponse=page.waitForResponse(r => r.url().endsWith('/api/videos/'+unique.id)&&r.request().method()==='DELETE');
+  await card.getByRole('button',{name:'Sim, apagar',exact:true}).click();
+  assert.equal((await deletedResponse).status(),204);
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===26);
+  await page.waitForTimeout(5500);
+  assert.equal(await card.count(),0,'polling must not resurrect a deleted card');
+  assert.equal(existsSync(path.join(root,unique.output_path)),false);
+  await page.reload();await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===12);
+  assert.equal(await page.locator(`video[src="/api/videos/${unique.id}/video"]`).count(),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: delete confirmation/cancel, file removal, no polling resurrection and persistence after reload.');
   console.log('PASS: renamed voice menu/button; saved video library auto-updates, survives reload, plays/downloads on desktop/mobile; shared voice picker, saved settings, exactly two paid simulations.');
 } finally {
   await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); await engine.close(); await rm(root,{recursive:true,force:true});
