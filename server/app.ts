@@ -36,6 +36,7 @@ import { adminRoutes, usernameSchema } from "./admin.js";
 import { SPEECH_MODELS } from "./speech-models.js";
 import { Zap } from "./zap.js";
 import { UserDeletion } from "./user-deletion.js";
+import { videoRoutes } from './video-routes.js';
 
 const uuid = z.uuid();
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -193,6 +194,7 @@ export function createApp(
     next();
   });
   app.use("/api/zap", zap.routes());
+  app.use('/api/videos', videoRoutes(db, c));
   app.get("/api/voices", async (_req, res) => {
     const { rows } = await db.query(
       `SELECT id,name,elevenlabs_id,status,duration_seconds,created_at,adjust_text,sample_path IS NOT NULL AS has_sample,

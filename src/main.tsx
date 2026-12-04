@@ -25,10 +25,12 @@ import { audioDuration } from "./audio-duration";
 import { prepareRecording } from "./recording-quality";
 import { AdminPanel } from "./admin";
 import { ZapPanel } from "./zap";
+import { VideoPanel } from './video';
 import { AppErrorBoundary } from './app-error-boundary';
 
-type Page = "overview" | "voices" | "generate" | "zap";
+type Page = "overview" | "voices" | "generate" | "zap" | "video";
 const labels: Record<Page, string> = {
+  video: 'Criar vídeo',
   overview: "Visão geral",
   voices: "Minhas vozes",
   generate: "Gerar áudio",
@@ -459,7 +461,7 @@ function App() {
       <aside className={"sidebar " + (mobile ? "open" : "")}>
         <Brand />
         <nav aria-label="Menu principal">
-          {(["voices", "generate", "zap"] as const).map((id) => (
+          {(["voices", "generate", "zap", "video"] as const).map((id) => (
             <button
               key={id}
               className={"nav-item " + (page === id ? "active" : "")}
@@ -563,6 +565,7 @@ function App() {
             </>
           )}
           {page === "zap" && <ZapPanel notify={notify} onSessionExpired={invalidateUserSession} />}
+          {page === 'video' && <VideoPanel key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === "voices" && (
             <VoiceLibrary
               voices={voices}

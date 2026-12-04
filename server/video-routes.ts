@@ -26,7 +26,8 @@ export function videoRoutes(db: Db, c: Config) {
     limits: { fileSize: 100 * 1024 * 1024, files: 2, fields: 0, parts: 2 },
     fileFilter(_req, file, cb) {
       const allowed = file.fieldname === 'video' ? ['video/mp4','video/quicktime'] : file.fieldname === 'image' ? ['image/jpeg','image/png'] : [];
-      cb(allowed.includes(file.mimetype) ? null : new AppError(422, 'Envie um vídeo MP4/MOV e uma imagem JPG/PNG.') as any, allowed.includes(file.mimetype));
+      if (!allowed.includes(file.mimetype)) return cb(new AppError(422, 'Envie um vídeo MP4/MOV e uma imagem JPG/PNG.'));
+      cb(null, true);
     },
   }).fields([{ name: 'video', maxCount: 1 }, { name: 'image', maxCount: 1 }]);
 

@@ -5,6 +5,7 @@ import { ElevenLabs } from "./elevenlabs.js";
 import { startWorker } from "./worker.js";
 import { createApp } from "./app.js";
 import { Zap } from "./zap.js";
+import { startVideoWorker } from './video-worker.js';
 
 try {
   const c = parseConfig(process.env),
@@ -16,6 +17,11 @@ try {
   await migrate(db);
   const api = new ElevenLabs(c.ELEVENLABS_API_KEY),
     worker = startWorker(db, c, api);
+  const videoWorker = startVideoWorker(db, c);
+  videoWorker.done.catch(() => {
+    console.error('Worker de vídeos indisponível. Verifique o banco e reinicie o serviço.');
+    process.exit(1);
+  });
   worker.done.catch(() => {
     console.error(
       "Worker indisponível. Reinicie o serviço após verificar banco e volume.",
@@ -35,10 +41,12 @@ try {
     if (shuttingDown) return;
     shuttingDown = true;
     worker.stop();
+    videoWorker.stop();
     server.close();
     const timeout = setTimeout(() => process.exit(1), 20000);
     timeout.unref();
     await worker.done;
+    await videoWorker.done;
     await zap.stop();
     await db.end();
     clearTimeout(timeout);

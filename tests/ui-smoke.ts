@@ -429,9 +429,11 @@ try {
   zap.connections.sendText = async (_owner, _recipient, text, id) => { chatSends.push(text); return id!; };
   const chatJid = '5511977776666@s.whatsapp.net', chatTime = Math.floor(Date.now() / 1000) - 300;
   await zap.connections.onMessages!(chatOwner, [
-    { key: { id: 'chat-initial', remoteJid: chatJid }, pushName: 'Ana Silva', messageTimestamp: chatTime, message: { conversation: 'Bom dia! Gostaria de saber mais sobre o atendimento.' } },
+    // Unread examples must arrive after the phone's replies. Earlier incoming
+    // messages are already acknowledged by the existing reply/read-state logic.
+    { key: { id: 'chat-initial', remoteJid: chatJid }, pushName: 'Ana Silva', messageTimestamp: chatTime + 60, message: { conversation: 'Bom dia! Gostaria de saber mais sobre o atendimento.' } },
     { key: { id: 'chat-out', remoteJid: chatJid, fromMe: true }, messageTimestamp: chatTime + 20, message: { conversation: 'Bom dia, Ana! Claro, como posso ajudar?' } },
-    { key: { id: 'chat-audio', remoteJid: chatJid }, messageTimestamp: chatTime + 35, message: { audioMessage: { mimetype: 'audio/mpeg' } } },
+    { key: { id: 'chat-audio', remoteJid: chatJid }, messageTimestamp: chatTime + 65, message: { audioMessage: { mimetype: 'audio/mpeg' } } },
     { key: { id: 'chat-audio-out', remoteJid: chatJid, fromMe: true }, messageTimestamp: chatTime + 50, message: { audioMessage: { mimetype: 'audio/mpeg' } } },
   ]);
   await page.getByLabel('2 mensagens não visualizadas', { exact: true }).waitFor();

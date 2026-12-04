@@ -1,5 +1,6 @@
 import { rename, rm } from 'node:fs/promises';
 import type { Db } from './db.js';
+import { transaction } from './db.js';
 import type { Config } from './config.js';
 import { dataPath } from './audio.js';
 import { AppError } from './errors.js';
@@ -13,12 +14,16 @@ export async function recoverVideoJobs(db: Db) {
 }
 
 export async function videoTick(db: Db, c: Config, provider: VideoProvider) {
-  const { rows } = await db.query("SELECT v.* FROM video_jobs v JOIN users u ON u.id=v.owner_id WHERE v.status IN ('pending','processing','downloading') AND v.next_poll_at<=now() AND u.deleting_at IS NULL ORDER BY v.created_at LIMIT 10");
+  const { rows } = await db.query("SELECT v.* FROM video_jobs v JOIN users u ON u.id=v.owner_id WHERE v.status IN ('pending','processing','downloading') AND v.next_poll_at<=now() AND (v.status<>'pending' OR (u.active=true AND u.deleting_at IS NULL)) ORDER BY v.created_at LIMIT 10");
   for (const job of rows) {
     let phase = job.status;
     try {
       if (phase === 'pending') {
-        await db.query("UPDATE video_jobs SET status='preparing',error=NULL WHERE id=$1", [job.id]);
+        const claimed = await transaction(db, async client => {
+          await client.query('SELECT pg_advisory_xact_lock(827418)');
+          return (await client.query("UPDATE video_jobs SET status='preparing',error=NULL WHERE id=$1 AND status='pending' AND EXISTS(SELECT 1 FROM users WHERE id=video_jobs.owner_id AND active=true AND deleting_at IS NULL) RETURNING id", [job.id])).rows.length;
+        });
+        if (!claimed) continue;
         const imageType = await validateImage(c, dataPath(c, job.image_path));
         const image = await provider.upload(dataPath(c, job.image_path), 'reference.' + imageType.extension, imageType.mime);
         const video = await provider.upload(dataPath(c, job.video_path), 'source.mp4', 'video/mp4');
@@ -74,7 +79,7 @@ async function cleanupInputs(c: Config, job: { video_path: string; image_path: s
   await Promise.all([job.video_path, job.image_path].map(file => rm(dataPath(c, file), { force: true }).catch(() => {})));
 }
 
-export function startVideoWorker(db: Db, c: Config) {
+export function startVideoWorker(db: Db, c: Config, injectedProvider?: VideoProvider) {
   let stopped = false;
   let wake: (() => void) | undefined;
   const pause = () => new Promise<void>(resolve => {
@@ -83,7 +88,7 @@ export function startVideoWorker(db: Db, c: Config) {
   });
   const done = (async () => {
     if (!c.REPLICATE_API_TOKEN) return;
-    const provider = new Kling(c.REPLICATE_API_TOKEN);
+    const provider = injectedProvider || new Kling(c.REPLICATE_API_TOKEN);
     while (!stopped) {
       const client = await db.connect();
       let disconnected = false;
@@ -92,8 +97,15 @@ export function startVideoWorker(db: Db, c: Config) {
       try {
         const result = await client.query('SELECT pg_try_advisory_lock(827430) AS acquired');
         if (result.rows[0]?.acquired) {
-          await recoverVideoJobs(db);
-          while (!stopped && !disconnected) { await videoTick(db, c, provider); if (!stopped) await pause(); }
+          // Keep ALL worker state changes on the connection that owns the lock.
+          // If that connection dies, an old worker cannot submit a paid request
+          // using another pool connection while a replacement takes over.
+          const lockedDb: Db = {
+            query: client.query.bind(client),
+            connect: async () => ({ query: client.query.bind(client), release() {} }) as import('pg').PoolClient,
+          };
+          await recoverVideoJobs(lockedDb);
+          while (!stopped && !disconnected) { await videoTick(lockedDb, c, provider); if (!stopped) await pause(); }
           if (disconnected) throw new Error('Video worker lost its database lock.');
           await client.query('SELECT pg_advisory_unlock(827430)');
         }
