@@ -83,10 +83,10 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
       const relative = `outputs/video-${job.id}.mp4`;
       const temporary = dataPath(c, relative + '.part');
       await provider.download(job.remote_output, temporary);
-      await validateResult(c, temporary);
+      await validateResult(c, temporary, job.duration_seconds);
       if (job.replace_voice && job.voice_status === 'ready') {
-        await muxVideoVoice(c,temporary,dataPath(c,job.voice_path),job.id);
-        await validateResult(c,temporary);
+        await muxVideoVoice(c,temporary,dataPath(c,job.voice_path),job.id,job.duration_seconds);
+        await validateResult(c,temporary,job.duration_seconds);
       }
       await rename(temporary, dataPath(c, relative));
       await db.query("UPDATE video_jobs SET status='completed',output_path=$2,remote_output=NULL,error=NULL,finished_at=now() WHERE id=$1", [job.id, relative]);

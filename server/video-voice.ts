@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import { dataPath, probe } from './audio.js';
 import { AppError } from './errors.js';
 import { prepareVoiceInput } from './voice-input.js';
+import { validateResult } from './video-media.js';
 const exec = promisify(execFile);
 export const videoVoiceFiles = (id: string) => [
   `outputs/video-${id}.input.flac`, `outputs/video-${id}.voice.mp3.part`,
@@ -34,11 +35,9 @@ export async function recoverConvertedVoice(c: Config, id: string, duration: num
   return null;
 }
 
-export async function muxVideoVoice(c: Config, video: string, voice: string, id: string) {
+export async function muxVideoVoice(c: Config, video: string, voice: string, id: string, expectedDuration?: number) {
   const stage = dataPath(c,videoVoiceFiles(id)[3]);
-  const {stdout} = await exec(c.FFPROBE_PATH,['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration','-of','json',video],{timeout:20000,maxBuffer:1024*1024,windowsHide:true});
-  const duration = Number(JSON.parse(stdout).format?.duration);
-  if (!Number.isFinite(duration) || duration<=0 || duration>35) throw new AppError(502,'Duração do vídeo final inválida.');
+  const duration = await validateResult(c,video,expectedDuration);
   try { await validateConvertedVoice(c,voice,duration); }
   catch { throw new AppError(422,'O vídeo gerado e a voz convertida têm durações diferentes. Nenhuma fala será acelerada ou cortada para forçar a sincronia.',true); }
   // Copy video packets unchanged; replace ALL original audio tracks. Padding
@@ -48,6 +47,7 @@ export async function muxVideoVoice(c: Config, video: string, voice: string, id:
     '-af','apad','-t',String(duration),'-movflags','+faststart','-f','mp4','-y',stage],
     {timeout:120000,maxBuffer:1024*1024,windowsHide:true}).catch(() => { throw new AppError(503,'Não foi possível juntar a voz ao vídeo. O áudio convertido foi preservado para tentar novamente.'); });
   await rename(stage,video);
+  await validateResult(c,video,expectedDuration ?? duration);
 }
 
 export async function cleanupVideoVoice(c: Config, id: string) {

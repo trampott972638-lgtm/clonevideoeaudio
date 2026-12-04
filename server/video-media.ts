@@ -9,12 +9,34 @@ async function inspect(c: Config, file: string, image: boolean) {
   try {
     const { stdout } = await exec(c.FFPROBE_PATH, ['-v','error','-protocol_whitelist','file,pipe',
       '-format_whitelist', image ? 'image2,png_pipe,jpeg_pipe' : 'mov,mp4,m4a,3gp,3g2,mj2',
-      '-show_entries','format=format_name,duration:stream=codec_type,codec_name,width,height','-of','json',file],
+      '-show_entries','format=format_name,duration:stream=codec_type,codec_name,width,height,duration,avg_frame_rate','-of','json',file],
       { timeout: 20000, maxBuffer: 1024 * 1024 });
     const info = JSON.parse(stdout);
     const stream = info.streams?.find((s: any) => s.codec_type === 'video');
     if (!stream || !Number.isFinite(stream.width) || !Number.isFinite(stream.height)) throw new Error();
-    return { ...stream, duration: Number(info.format?.duration), hasAudio: info.streams.some((s: any) => s.codec_type === 'audio') };
+    // Container duration can be the duration of a longer AUDIO track. Always
+    // measure the picture track so missing video cannot hide behind that audio.
+    let pictureDuration = Number(stream.duration);
+    const [numerator,denominator] = String(stream.avg_frame_rate || '0/1').split('/').map(Number);
+    if (!image && (!Number.isFinite(pictureDuration) || pictureDuration <= 0)) {
+      // Some MP4/MOV files omit track duration. Derive it from video packet
+      // timestamps instead of falling back to the audio/container duration.
+      const packets = await exec(c.FFPROBE_PATH,['-v','error','-protocol_whitelist','file,pipe',
+        '-format_whitelist','mov,mp4,m4a,3gp,3g2,mj2','-select_streams','v:0','-show_entries','packet=pts_time,duration_time','-of','json',file],
+        {timeout:20000,maxBuffer:16*1024*1024,windowsHide:true});
+      let first=Infinity,last=-Infinity;
+      for (const packet of JSON.parse(packets.stdout).packets || []) {
+        const pts=Number(packet.pts_time),length=Number(packet.duration_time);
+        if (!Number.isFinite(pts)) continue;
+        first=Math.min(first,pts);
+        last=Math.max(last,pts+(Number.isFinite(length)&&length>0?length:numerator>0&&denominator>0?denominator/numerator:0));
+      }
+      pictureDuration=last-first;
+      if (!Number.isFinite(pictureDuration) || pictureDuration<=0) throw new Error('Missing picture timeline');
+    }
+    return { ...stream, duration: pictureDuration,
+      frameRate: denominator > 0 ? numerator / denominator : 0,
+      hasAudio: info.streams.some((s: any) => s.codec_type === 'audio') };
   } catch { throw new AppError(422, image ? 'Imagem inválida. Envie uma foto JPG ou PNG.' : 'Vídeo inválido. Envie um arquivo MP4 ou MOV.'); }
 }
 
@@ -42,7 +64,19 @@ export async function validateImage(c: Config, file: string) {
   return info.codec_name === 'png' ? { extension: 'png', mime: 'image/png' } : { extension: 'jpg', mime: 'image/jpeg' };
 }
 
-export async function validateResult(c: Config, file: string) {
+export async function validateResult(c: Config, file: string, expectedDuration?: number) {
   const info = await inspect(c, file, false);
-  if (!Number.isFinite(info.duration) || info.duration <= 0 || info.duration > 35) throw new AppError(502, 'O vídeo final retornado é inválido.');
+  if (!Number.isFinite(info.duration) || info.duration <= 0) throw new AppError(502, 'O vídeo final retornado é inválido.');
+  if (expectedDuration !== undefined) {
+    if (!Number.isFinite(expectedDuration) || expectedDuration <= 0) throw new AppError(422,'Não foi possível confirmar a duração original do vídeo.');
+    // Only allow a frame-boundary/MP4 timebase rounding difference, not a
+    // percentage of the clip. At 30 fps the allowance is 50 ms, not seconds.
+    const tolerance = Math.max(0.05,Math.min(0.12,info.frameRate > 0 ? 1/info.frameRate+0.01 : 0.05));
+    if (Math.abs(info.duration-expectedDuration)>tolerance) {
+      const seconds = (n: number) => n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+      throw new AppError(422,`O Kling retornou ${seconds(info.duration)} s, mas o vídeo original tem ${seconds(expectedDuration)} s. O resultado foi recusado porque a duração foi alterada. Confira a geração na Replicate. Não houve reenvio automático.`);
+    }
+  }
+  if (info.duration > 35) throw new AppError(502,'O vídeo final retornado é inválido.');
+  return info.duration as number;
 }

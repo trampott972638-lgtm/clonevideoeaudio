@@ -38,6 +38,16 @@ Modelos suportados: `kwaivgi/kling-v3-motion-control` e `kwaivgi/kling-v2.6-moti
 
 ## Operação
 
+### Preservação da duração
+
+Antes de publicar um resultado, o worker compara a duração da faixa de imagem com a duração original salva no pedido, antes e depois de aplicar a voz. Não usa a duração do áudio ou do contêiner para esconder uma faixa de vídeo menor. A tolerância cobre apenas arredondamento de uma borda de frame/escala temporal (normalmente 50 ms, no máximo 120 ms), sem tolerância percentual que permita perder segundos.
+
+Se, por exemplo, o original tiver 16 s e o Kling devolver 13 s, o pedido termina com erro explicando as duas durações. O arquivo incompleto não recebe estado concluído, não entra na biblioteca e não é reenviado automaticamente para uma nova cobrança. O mux da voz usa a duração da faixa de imagem validada e copia os pacotes de vídeo sem alterar o ritmo.
+
+Isso detecta geração truncada, mas não recupera movimentos que o modelo deixou de gerar. O Kling Motion Control pode extrair somente parte das ações mesmo em vídeos dentro do limite. Continuam valendo os limites do provedor: 3–30 s em orientação vídeo e 3–10 s em orientação imagem. Não há suporte a duração arbitrária nem divisão automática em várias gerações nesta integração. Referência: https://kling.ai/quickstart/motion-control-user-guide
+
+Regressão: `tests/video-duration.test.ts` usa entrada real de 16 s, saída de 13 s, vídeo de 13 s com áudio de 16 s, saída maior e montagem com voz, conferindo também que nenhum frame é alterado no mux e que falhas não provocam nova chamada paga.
+
 ### Vídeos salvos
 
 O menu **Vídeos** mostra automaticamente os trabalhos concluídos da conta, incluindo os vídeos criados antes da atualização. Reutiliza os arquivos já salvos em `DATA_DIR/outputs`, sem nova geração ou cópia. Reprodução e download usam o mesmo componente da tela Criar vídeo. A lista atualiza a cada cinco segundos quando aberta e permite carregar todos os vídeos antigos em páginas de 12, sem o limite de 20 da lista de tarefas recentes. O catálogo e os arquivos continuam isolados por usuário e funcionam mesmo sem saldo ou chave de geração configurada.
