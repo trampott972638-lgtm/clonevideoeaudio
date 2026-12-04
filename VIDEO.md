@@ -22,17 +22,27 @@ Modelos suportados: `kwaivgi/kling-v3-motion-control` e `kwaivgi/kling-v2.6-moti
 
 ## Operação
 
+### Vídeos salvos
+
+O menu **Vídeos** mostra automaticamente os trabalhos concluídos da conta, incluindo os vídeos criados antes da atualização. Reutiliza os arquivos já salvos em `DATA_DIR/outputs`, sem nova geração ou cópia. Reprodução e download usam o mesmo componente da tela Criar vídeo. A lista atualiza a cada cinco segundos quando aberta e permite carregar todos os vídeos antigos em páginas de 12, sem o limite de 20 da lista de tarefas recentes. O catálogo e os arquivos continuam isolados por usuário e funcionam mesmo sem saldo ou chave de geração configurada.
+
 ### Troca opcional de voz
 
 O botão **Ativar troca de voz / Desativar troca de voz** começa desligado. **Trocar voz** utiliza o mesmo componente roxo, catálogo, abas e demonstrações salvas do Zap. A seleção e o botão são salvos por usuário, separadamente da preferência do Zap; a primeira abertura pode aproveitar a voz já selecionada no Zap.
 
-Quando ativado e o vídeo tem áudio, a extração em Opus mono/48 kHz segue a preparação das gravações do Zap. O worker chama o mesmo `ElevenLabs.convertVoice` (`eleven_multilingual_sts_v2`, velocidade 1), sem transcrição, ajuste de texto ou TTS. Mantém as pausas do áudio de entrada, sem `atempo`, mudança de tom ou filtros de volume. A voz convertida é persistida antes do envio ao Kling e depois substitui a faixa de áudio inteira no MP4 final; os pacotes de vídeo são copiados sem recodificação. Pequenas sobras de codificação são limitadas à duração do vídeo com silêncio no final, sem esticar fala. Divergências grandes de duração interrompem a finalização para evitar cortes e dessincronia.
+Quando ativado e o vídeo tem áudio, a extração em FLAC mono/48 kHz segue a preparação das gravações do Zap. Não há recompressão Opus antes da IA. O worker chama o mesmo `ElevenLabs.convertVoice` (`eleven_multilingual_sts_v2`, velocidade 1), sem transcrição, ajuste de texto ou TTS. Mantém as pausas do áudio de entrada, sem `atempo`, mudança de tom ou filtros de volume. A voz convertida é persistida antes do envio ao Kling e depois substitui a faixa de áudio inteira no MP4 final; os pacotes de vídeo são copiados sem recodificação. Pequenas sobras de codificação são limitadas à duração do vídeo com silêncio no final, sem esticar fala. Divergências grandes de duração interrompem a finalização para evitar cortes e dessincronia.
 
 Quando desativado, o fluxo anterior permanece e nenhuma chamada de conversão é feita. Vídeos sem faixa de áudio seguem sem conversão mesmo com a opção ligada. Quando ligado, há consumo adicional de créditos na ElevenLabs, usando a chave já configurada; nenhuma variável nova é necessária. Música e ruídos misturados à voz continuam sujeitos ao comportamento do mesmo conversor do Zap; não há separação nova de voz e fundo.
 
 A migração aditiva 21 acrescenta preferências e checkpoints de conversão. Modelo, voz e opção são fotografados no envio: mudar a seleção depois não altera trabalhos em andamento. Falhas posteriores de upload, consulta ou montagem reutilizam o áudio já pago. Uma resposta incerta da conversão nunca é reenviada automaticamente; após reinício, somente o MP3 validado e confirmado no disco é reutilizado.
 
 Os testes de ritmo usam faixas sintéticas com trechos sonoros e silêncios conhecidos, conversão simulada para outra frequência e extração do áudio final, comparando duração, posições das pausas e integridade dos frames de vídeo. Isso verifica o encadeamento e a montagem; a fidelidade perceptiva da ElevenLabs/Kling exige uma geração real com credenciais e saldo.
+
+### Clareza da conversão
+
+A preparação compartilhada em `server/voice-input.ts` envia FLAC com tipo e nome corretos, preservando as amostras PCM mono de 16 bits/48 kHz sem uma nova geração Opus de 64 kbps. WAV e trabalhos Opus já enfileirados continuam aceitos. A entrega no WhatsApp permanece em OGG/Opus; o vídeo continua em MP4/AAC. O menu Gerar áudio não foi alterado.
+
+Os eventos `voice_conversion_submitting` e `voice_conversion_received` incluem identificador local, formato, tamanho, hash da entrada e identificador da resposta da ElevenLabs quando disponível. Não contêm gravação, transcrição ou credenciais. Não há repetição automática de pedidos pagos. Essa correção remove uma degradação evitável na entrada; não comprova que uma troca de palavra específica veio do codec. Para investigar erros semânticos da IA, compare um original com sua conversão e correlacione o identificador da chamada.
 
 - Migração aditiva 20 e fila própria `video_jobs`; fila de áudio permanece independente.
 - Sessão, CSRF e isolamento por proprietário em listagem, envio, reprodução e download. Um trabalho ativo por usuário, até `MAX_VIDEO_JOBS` no total.

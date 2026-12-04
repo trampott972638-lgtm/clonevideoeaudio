@@ -66,7 +66,7 @@ test('recording conversion is private, durable and idempotent; previews and What
   });
   provider.convertVoice = async (voice, input, output) => {
     conversions++; assert.equal(voice, 'clone-0');
-    assert.equal((await readFile(input)).subarray(0, 4).toString(), 'OggS');
+    assert.equal((await readFile(input)).subarray(0, 4).toString(), 'fLaC');
     if (uncertain) throw new AppError(502, 'Interrupted', true);
     await writeFile(output, converted, { flag: 'wx' });
   };

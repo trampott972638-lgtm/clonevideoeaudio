@@ -39,6 +39,8 @@ const speech=new ElevenLabs('private-key',async (url,init) => {
   assert.equal(JSON.parse(String(init.body.get('voice_settings'))).speed,1);
   assert.equal(init.body.has('text'),false);
   const bytes=Buffer.from(await (init.body.get('audio') as Blob).arrayBuffer());
+  assert.equal(bytes.subarray(0,4).toString(),'fLaC');
+  assert.equal((init.body.get('audio') as Blob).type,'audio/flac');
   conversions.push({id:address.pathname.split('/').at(-1)!,source:bytes});
   return new Response(new Uint8Array(converted),{headers:{'content-type':'audio/mpeg'}});
 });

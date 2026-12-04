@@ -101,12 +101,12 @@ try {
   await page.getByRole('button', { name: 'Converter voz', exact: true }).click();
   const uploaded = await upload; assert.equal(uploaded.status(), 202, await uploaded.text());
   const draft = (await db.query('SELECT source_data,status FROM zap_recordings WHERE owner_id=$1', [owner])).rows[0];
-  assert.equal(draft.status, 'pending'); assert.equal(Buffer.from(draft.source_data).subarray(0, 4).toString(), 'OggS');
+  assert.equal(draft.status, 'pending'); assert.equal(Buffer.from(draft.source_data).subarray(0, 4).toString(), 'fLaC');
   assert.equal(paidCalls, 0, 'local normalization, playback and upload make no paid calls');
   await page.getByRole('button', { name: 'Fechar', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir menu', exact: true }).click();
-  await page.getByRole('button', { name: 'Minhas vozes', exact: true }).click();
-  await page.getByRole('button', { name: 'Clonar voz', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Clonar Voz', exact: true }).click();
+  await page.getByRole('button', { name: 'Clonar', exact: true }).first().click();
   await page.getByRole('tab', { name: 'Gravar agora', exact: true }).click();
   await page.getByRole('button', { name: 'Iniciar gravação', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('.record-time')?.textContent === '0:01');

@@ -161,6 +161,33 @@ test('video: real multipart validation, durable Kling workflow, authorization an
     await videoTick(db,c,remote); assert.equal(creates,1);
     await clear();
   });
+  await t.test('saved library includes every completed video with stable pagination, owner isolation and no API key requirement',async () => {
+    const ids:string[]=[];
+    const insert=async (who:string,status='completed',output:string|null='outputs/library.mp4',finished:Date|null=new Date()) => {
+      const id=randomUUID();
+      await db.query(`INSERT INTO video_jobs(id,owner_id,request_key,fingerprint,status,model,mode,orientation,prompt,video_path,image_path,duration_seconds,output_path,finished_at)
+        VALUES($1,$2,$3,'library',$4,$5,'pro','video','','uploads/unused-video','uploads/unused-image',3,$6,$7)`,
+        [id,who,randomUUID(),status,c.KLING_MODEL,output,finished]);
+      return id;
+    };
+    for(let i=0;i<30;i++) ids.push(await insert(owner,'completed','outputs/library.mp4',new Date(1700000000000+Math.floor(i/3)*1000)));
+    const foreign=await insert(other);
+    await insert(owner,'processing',null);await insert(owner,'failed',null);await insert(owner,'completed',null);
+    const token=c.REPLICATE_API_TOKEN;c.REPLICATE_API_TOKEN=undefined;
+    try {
+      const one=await (await request('/library')).json();assert.equal(one.videos.length,12);assert.equal(one.hasMore,true);
+      const two=await (await request('/library?before='+one.nextCursor)).json();assert.equal(two.videos.length,12);
+      const three=await (await request('/library?before='+two.nextCursor)).json();assert.equal(three.videos.length,6);assert.equal(three.nextCursor,null);assert.equal(three.hasMore,false);
+      const all=[...one.videos,...two.videos,...three.videos].map((item:{id:string}) => item.id);
+      assert.equal(new Set(all).size,30);assert.deepEqual(new Set(all),new Set(ids));
+      assert.equal((await request('/library?before='+foreign)).status,404);
+      assert.equal((await request('/library?before=invalid')).status,422);
+      assert.equal((await (await request('/library',{},b)).json()).videos.length,1);
+      const newlyReady=await insert(owner);
+      assert.equal((await (await request('/library')).json()).videos[0].id,newlyReady);
+      assert.equal((await (await request('/library?before='+one.nextCursor)).json()).videos[0].id,two.videos[0].id,'newly finished jobs do not duplicate/skip older pages');
+    } finally {c.REPLICATE_API_TOKEN=token;await clear();}
+  });
   await t.test('restarts resume known predictions and downloads without another paid creation', async () => {
     const id = await enqueue(); let creates = 0;
     const remote = provider({create:async () => { creates++; return {id:'remote123',status:'starting'}; },get:async () => ({id:'remote123',status:'processing'})});

@@ -4,19 +4,19 @@ import { rename, rm, stat } from 'node:fs/promises';
 import type { Config } from './config.js';
 import { dataPath, probe } from './audio.js';
 import { AppError } from './errors.js';
+import { prepareVoiceInput } from './voice-input.js';
 const exec = promisify(execFile);
 export const videoVoiceFiles = (id: string) => [
-  `outputs/video-${id}.input.ogg`, `outputs/video-${id}.voice.mp3.part`,
+  `outputs/video-${id}.input.flac`, `outputs/video-${id}.voice.mp3.part`,
   `outputs/video-${id}.voice.mp3`, `outputs/video-${id}.mux.mp4.part`,
+  `outputs/video-${id}.input.ogg`, // cleanup of inputs from earlier deployments
 ];
 
 export async function extractVideoVoice(c: Config, video: string, id: string, duration: number) {
   const relative = videoVoiceFiles(id)[0], output = dataPath(c, relative);
-  // Same mono Opus/48k preparation as Zap recordings. Timestamp repair inserts
+  // Same lossless FLAC/48k preparation as Zap recordings. Timestamp repair inserts
   // leading silence when needed; no tempo, pitch, loudness or speech filters.
-  await exec(c.FFMPEG_PATH, ['-nostdin','-v','error','-protocol_whitelist','file,pipe','-copyts','-start_at_zero','-i',video,
-    '-map','0:a:0','-vn','-af','aresample=async=1:first_pts=0,apad','-t',String(duration),'-ac','1','-ar','48000','-c:a','libopus','-b:a','64k','-application','voip','-f','ogg','-y',output],
-    {timeout:120000,maxBuffer:1024*1024,windowsHide:true}).catch(() => { throw new AppError(422,'Não foi possível extrair o áudio do vídeo.'); });
+  await prepareVoiceInput(c,video,output,{duration,timeline:true});
   return output;
 }
 

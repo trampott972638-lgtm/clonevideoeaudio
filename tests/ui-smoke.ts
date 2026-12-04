@@ -637,13 +637,13 @@ try {
     await db.query('UPDATE zap_preferences SET voice_id=NULL WHERE owner_id=$1', [chatOwner]);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole('button', { name: 'Minhas vozes', exact: true }).click();
+  await page.getByRole('button', { name: 'Clonar Voz', exact: true }).click();
   await page.screenshot({
     path: "test-results/voices-empty.png",
     fullPage: true,
   });
   await page
-    .getByRole("button", { name: "Clonar voz", exact: true })
+    .getByRole("button", { name: "Clonar", exact: true })
     .first()
     .click();
   await page.getByLabel("Nome da voz").fill("Minha voz principal");
@@ -875,13 +875,13 @@ try {
     path: "test-results/generate-desktop.png",
     fullPage: true,
   });
-  await page.getByRole("button", { name: "Minhas vozes", exact: true }).click();
+  await page.getByRole("button", { name: "Clonar Voz", exact: true }).click();
   await page.screenshot({
     path: "test-results/voices-after-generation.png",
     fullPage: true,
   });
   await page
-    .getByRole("button", { name: "Clonar voz", exact: true })
+    .getByRole("button", { name: "Clonar", exact: true })
     .first()
     .click();
   await page.getByRole("tab", { name: "Gravar agora" }).click();
@@ -924,7 +924,7 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".voice-card .badge.ready").length === 2,
   );
-  await page.getByRole("button", { name: "Minhas vozes", exact: true }).click();
+  await page.getByRole("button", { name: "Clonar Voz", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(
     () =>
@@ -941,7 +941,7 @@ try {
     false,
   );
   await page.getByRole("button", { name: "Abrir menu" }).click();
-  await page.getByRole("button", { name: "Minhas vozes", exact: true }).click();
+  await page.getByRole("button", { name: "Clonar Voz", exact: true }).click();
   await page.getByRole("heading", { name: "Minhas vozes", level: 1 }).waitFor();
   await page.waitForFunction(
     () =>

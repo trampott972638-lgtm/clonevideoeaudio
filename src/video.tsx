@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { LoaderCircle } from './icons';
 import { VideoVoiceControls, type VideoVoiceSettings } from './video-voice-controls';
+import { SavedVideo } from './saved-video';
 
 type VideoJob = { id: string; status: string; error: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null };
 type Limits = { enabled: boolean; maxVideoMB: number; maxImageMB: number; minSeconds: number; maxSeconds: number };
@@ -15,7 +16,6 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
   const [video, setVideo] = useState<File | null>(null), [image, setImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
-  const [mediaError, setMediaError] = useState('');
   const requestKey = useRef(crypto.randomUUID());
   const inFlight = useRef(false);
   const alive = useRef(true);
@@ -49,7 +49,7 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!video || !image || inFlight.current || pending) return;
-    setError(''); setMediaError('');
+    setError('');
     if (video.size > 100 * 1024 * 1024 || image.size > 10 * 1024 * 1024) {
       setError('Envie um vídeo de até 100 MB e uma imagem de até 10 MB.'); return;
     }
@@ -101,11 +101,7 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
       {latest.voice_status === 'skipped' && <p className="video-help">O vídeo não tinha áudio. Nenhuma conversão de voz foi realizada.</p>}
       {latest.status === 'completed' && latest.voice_status === 'ready' && <p className="video-help">Voz aplicada: {latest.voice_name}</p>}
       {latest.error && <p className="inline-error" role="alert">{latest.error}</p>}
-      {latest.has_video && <>
-        <video key={latest.id} controls playsInline preload="metadata" src={`/api/videos/${latest.id}/video`} aria-label="Vídeo criado" onError={() => setMediaError('Não foi possível reproduzir o vídeo. Tente baixá-lo ou recarregue a página.')} />
-        <a className="button primary" href={`/api/videos/${latest.id}/video?download=1`}>Baixar vídeo</a>
-        {mediaError && <p className="inline-error" role="alert">{mediaError}</p>}
-      </>}
+      {latest.has_video && <SavedVideo key={latest.id} id={latest.id} />}
     </div>}
   </section>;
 }

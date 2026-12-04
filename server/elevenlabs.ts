@@ -4,6 +4,8 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { AppError } from "./errors.js";
 import { SPEECH_MODELS, type SpeechVersion } from "./speech-models.js";
+import { voiceInputFile } from './voice-input.js';
+import { createHash, randomUUID } from 'node:crypto';
 
 const BASE = "https://api.elevenlabs.io";
 // A moderate starting profile, not a promise of identical delivery for every
@@ -308,18 +310,23 @@ export class ElevenLabs {
     }
   }
   async convertVoice(voice: string, input: string, output: string) {
+    const bytes = await readFile(input), file = voiceInputFile(bytes), traceId = randomUUID();
     const form = new FormData();
-    form.set('audio', new Blob([await readFile(input)], { type: 'audio/ogg' }), 'gravacao.ogg');
+    form.set('audio', new Blob([bytes], { type: file.type }), file.name);
     form.set('model_id', 'eleven_multilingual_sts_v2');
     form.set('file_format', 'other');
     form.set('remove_background_noise', 'false');
     form.set('voice_settings', JSON.stringify({ stability: 0.5, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: 1 }));
+    // Only technical metadata; never log recordings, words or credentials.
+    console.log(JSON.stringify({event:'voice_conversion_submitting',traceId,inputFormat:file.type,inputBytes:bytes.length,inputSha256:createHash('sha256').update(bytes).digest('hex'),model:'eleven_multilingual_sts_v2'}));
     const response = await this.request(`/v1/voice-changer/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, { method: 'POST', body: form }, true);
     if (!response.body || !response.headers.get('content-type')?.includes('audio/')) throw new AppError(502, 'A conversão não retornou um áudio válido. Confira o consumo antes de repetir.', true);
     let size = 0;
     try {
       await pipeline(Readable.fromWeb(response.body as never), new Transform({ transform(chunk, _, cb) { size += chunk.length; cb(size > 64 * 1024 * 1024 ? new Error('Limite de saída') : null, chunk); } }), createWriteStream(output, { flags: 'wx' }));
       if (!size) throw new Error('Áudio vazio');
+      const rawId = response.headers.get('request-id') || response.headers.get('x-request-id');
+      console.log(JSON.stringify({event:'voice_conversion_received',traceId,outputBytes:size,...(rawId && /^[a-zA-Z0-9_.:-]{1,160}$/.test(rawId) ? {providerRequestId:rawId} : {})}));
     } catch { throw new AppError(502, 'A transferência da conversão foi interrompida. Confira o consumo antes de repetir.', true); }
   }
   async voices(scope: "personal" | "all" = "personal") {

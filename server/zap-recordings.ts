@@ -3,8 +3,6 @@ import multer from 'multer';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import { transaction, type Db } from './db.js';
 import type { Config } from './config.js';
@@ -13,14 +11,14 @@ import { AppError } from './errors.js';
 import { dataPath, encodeOgg, probe } from './audio.js';
 import { MAX_CHAT_AUDIO_BYTES, resolveChatContact } from './zap-chat.js';
 import { sendPreviewAudio } from './zap-preview-audio.js';
+import { prepareVoiceInput, voiceInputFile } from './voice-input.js';
 
-const exec = promisify(execFile);
 const metadata = 'id,status,voice_id,voice_name,duration_seconds,error,used_at';
 export type RecordingVoice = { id: string; name: string };
 export class ZapRecordings {
   constructor(private db: Db, private config: Config, private provider: ElevenLabs, private voices: (owner: string) => Promise<RecordingVoice[]>) {}
   private shape(row: Record<string, any>) { return { id: row.id, status: row.status, voiceId: row.voice_id, voiceName: row.voice_name, duration: row.duration_seconds, error: row.error, used: !!row.used_at }; }
-  paths(owner: string, id: string) { return ['.input.ogg', '.source.mp3', '.ogg', '.encoding.ogg'].map(suffix => dataPath(this.config, `zap/${owner}/recording-${id}${suffix}`)); }
+  paths(owner: string, id: string) { return ['.input.flac', '.source.mp3', '.ogg', '.encoding.ogg', '.input.ogg'].map(suffix => dataPath(this.config, `zap/${owner}/recording-${id}${suffix}`)); }
   private async clean(owner: string, id: string) { await Promise.all(this.paths(owner, id).map(file => rm(file, { force: true }).catch(() => {}))); }
   private async recover(owner: string, row: Record<string, any>) {
     if (row.status !== 'uncertain' || row.used_at) return row;
@@ -84,9 +82,9 @@ export class ZapRecordings {
         if (!voice) throw new AppError(404, 'Voz indisponível.');
         const knownDuration = await probe(this.config, req.file.path, true);
         if (knownDuration > 300) throw new AppError(422, 'A gravação deve ter no máximo 5 minutos.');
-        prepared = req.file.path + '.ogg';
+        prepared = req.file.path + '.flac';
         // Bound unknown-duration browser recordings before any paid request.
-        await exec(this.config.FFMPEG_PATH, ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', req.file.path, '-map', '0:a:0', '-vn', '-t', '301', '-ac', '1', '-ar', '48000', '-c:a', 'libopus', '-b:a', '64k', '-application', 'voip', '-f', 'ogg', '-y', prepared], { timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => { throw new AppError(422, 'Não foi possível ler a gravação. Grave novamente.'); });
+        await prepareVoiceInput(this.config, req.file.path, prepared);
         const duration = await probe(this.config, prepared);
         if (duration > 300) throw new AppError(422, 'A gravação deve ter no máximo 5 minutos.');
         const bytes = await readFile(prepared);
@@ -121,7 +119,8 @@ export class ZapRecordings {
       const row = (await this.db.query('SELECT r.*,m.audio_data AS sent_audio FROM zap_recordings r LEFT JOIN zap_messages m ON m.recording_id=r.id AND m.owner_id=r.owner_id WHERE r.owner_id=$1 AND r.id=$2', [owner, id])).rows[0];
       const bytes = req.query.original === '1' ? row?.source_data : row?.audio_data || row?.sent_audio;
       if (!bytes?.length) throw new AppError(404, 'Áudio não disponível.');
-      sendPreviewAudio(req, res, Buffer.from(bytes));
+      const buffer = Buffer.from(bytes);
+      sendPreviewAudio(req, res, buffer, req.query.original === '1' ? voiceInputFile(buffer).type : 'audio/ogg');
     });
     router.delete('/:id', async (req, res) => {
       const owner = res.locals.userId, id = z.uuid().parse(req.params.id);

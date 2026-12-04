@@ -28,6 +28,11 @@
 .video-status { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
 .video-status.completed { color: #9ed1b9; }
 .video-result video { display: block; width: 100%; max-height: 65vh; background: #0b0e14; border-radius: 8px; margin-bottom: 18px; }
+.saved-videos-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,340px),1fr)); gap: 22px; }
+.saved-video-card { margin-top: 0; min-width: 0; }
+.saved-video-card h2 { font-size: 18px; margin-bottom: 16px; }
+.saved-video-card video { margin-top: 14px; aspect-ratio: 16 / 9; object-fit: contain; }
+.video-load-more { margin-top: 24px; }
 @media (max-width: 600px) { .video-form, .video-result { padding: 18px; } .video-form > .button { width: 100%; } }
 * {
   box-sizing: border-box;

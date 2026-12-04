@@ -49,7 +49,7 @@ try {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(origin);
-  await page.getByRole("button", { name: "Clonar voz", exact: true }).first().click();
+  await page.getByRole("button", { name: "Clonar", exact: true }).first().click();
   const modal = page.getByRole("dialog", { name: "Clonar voz" });
   await modal.getByLabel("Nome da voz").fill("Clone do vídeo");
   await modal.getByRole("tab", { name: "Enviar vídeo", exact: true }).click();

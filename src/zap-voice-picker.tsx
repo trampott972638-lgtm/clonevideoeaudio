@@ -62,7 +62,7 @@ export function ZapVoicePicker({ voices, chosen, onChoose, busy, onSave, errors,
       <label className="zap-voice-search"><Search size={18} /><input type="search" aria-label="Buscar voz" placeholder="Buscar voz…" value={search} onChange={e => setSearch(e.target.value)} /></label>
     </div>
     <div id="zap-voice-results" className="zap-voice-list" role="tabpanel" aria-labelledby={`zap-tab-${source}`}>
-      {!visible.length && <div className="zap-voices-empty"><Mic size={28} /><strong>{search ? 'Nenhuma voz encontrada' : source === 'mine' ? 'Nenhuma voz clonada disponível' : 'Nenhuma voz disponível'}</strong>{!search && source === 'mine' && <p>Suas vozes prontas do menu Minhas vozes aparecem aqui.</p>}</div>}
+      {!visible.length && <div className="zap-voices-empty"><Mic size={28} /><strong>{search ? 'Nenhuma voz encontrada' : source === 'mine' ? 'Nenhuma voz clonada disponível' : 'Nenhuma voz disponível'}</strong>{!search && source === 'mine' && <p>Suas vozes prontas do menu Clonar Voz aparecem aqui.</p>}</div>}
       {visible.map(voice => <article className={`zap-voice${chosen === voice.id ? ' is-selected' : ''}`} key={voice.id}>
         <label className="zap-voice-choice"><input type="radio" name="zap-voice" checked={chosen === voice.id} onChange={() => onChoose(voice.id)} /><span className="zap-voice-avatar">{source === 'mine' ? <Mic size={20} /> : <AudioLines size={20} />}</span><span className="zap-voice-name">{voice.name}</span><span className="zap-voice-check" aria-hidden="true">{chosen === voice.id && <Check size={15} />}</span></label>
         <VoiceSample voice={voice} error={errors[voice.id]} onError={onPreviewError} onReady={onPreviewReady} />

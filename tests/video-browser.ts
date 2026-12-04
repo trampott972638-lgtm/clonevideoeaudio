@@ -60,7 +60,14 @@ try {
   await context.addCookies([{name:cookieName,value:session.token,url:origin,httpOnly:true}]);
   const page = await context.newPage(), errors: string[] = [];
   page.on('pageerror',error => errors.push(error.message));
-  await page.goto(origin); await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
+  await page.goto(origin);
+  await page.getByRole('heading',{name:'Minhas vozes',exact:true}).waitFor();
+  assert.equal(await page.getByRole('navigation',{name:'Menu principal'}).getByRole('button',{name:'Clonar Voz',exact:true}).count(),1);
+  assert.equal(await page.getByRole('navigation',{name:'Menu principal'}).getByRole('button',{name:'Minhas vozes',exact:true}).count(),0);
+  assert.equal(await page.locator('.page-heading').getByRole('button',{name:'Clonar',exact:true}).count(),1);
+  await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.getByText('Nenhum vídeo salvo',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
   await page.getByRole('heading',{name:'Criar vídeo'}).waitFor();
   assert.equal(await page.locator('.video-panel input[type=file]').count(),2);
   assert.equal(await page.locator('.video-form button').count(),1);
@@ -76,7 +83,9 @@ try {
   await page.getByText('Na fila',{exact:true}).waitFor(); assert.equal(await create.isDisabled(),true);
   await videoTick(db,c,remote);
   await page.getByText('Criando seu vídeo…',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Minhas vozes',exact:true}).click();
+  await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.getByText('Nenhum vídeo salvo',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Clonar Voz',exact:true}).click();
   await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
   await page.getByText('Criando seu vídeo…',{exact:true}).waitFor();
   await db.query('UPDATE video_jobs SET next_poll_at=now()');
@@ -89,6 +98,15 @@ try {
   const downloadPromise = page.waitForEvent('download'); await page.getByRole('link',{name:'Baixar vídeo'}).click();
   const download = await downloadPromise; assert.match(download.suggestedFilename(),/^video-.*\.mp4$/);
   assert.deepEqual(await readFile((await download.path())!),await readFile(video));
+  await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.locator('.saved-video-card').waitFor();assert.equal(await page.locator('.saved-video-card').count(),1);
+  await page.getByLabel('Vídeo salvo 1',{exact:true}).evaluate(async node => {const player=node as HTMLVideoElement;player.muted=true;await player.play();});
+  await page.waitForFunction(() => (document.querySelector('.saved-video-card video') as HTMLVideoElement)?.currentTime>0.1);
+  await page.locator('.saved-video-card video').evaluate(node => (node as HTMLVideoElement).pause());
+  const savedDownload=page.waitForEvent('download');await page.getByRole('link',{name:'Baixar vídeo',exact:true}).click();
+  assert.deepEqual(await readFile((await (await savedDownload).path())!),await readFile(video));
+  await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
+  await page.getByText('Vídeo pronto',{exact:true}).waitFor();
   await mkdir('test-results',{recursive:true});
   await page.evaluate(() => window.scrollTo(0,0));
   await page.screenshot({path:'test-results/create-video-desktop.png',fullPage:true});
@@ -122,14 +140,37 @@ try {
   const next=page.waitForResponse(response => response.url().endsWith('/api/videos') && response.request().method()==='POST');
   await page.locator('.video-form').getByRole('button',{name:'Criar vídeo',exact:true}).click();assert.equal((await next).status(),202);
   await videoTick(db,c,remote,voiceServices);assert.equal(voiceConversions,1);
+  await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.locator('.saved-video-card').waitFor();assert.equal(await page.locator('.saved-video-card').count(),1);
   await db.query('UPDATE video_jobs SET next_poll_at=now()');
   await videoTick(db,c,{...remote,get:async () => ({id:'remote123',status:'succeeded',output:'https://replicate.delivery/video.mp4'})},voiceServices);
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===2);
+  await page.screenshot({path:'test-results/videos-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(() => (document.querySelector('.sidebar')?.getBoundingClientRect().right || 0)<=0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth>window.innerWidth),false);
+  await page.screenshot({path:'test-results/videos-mobile.png',fullPage:true});
+  await page.setViewportSize({width:1365,height:1000});
+  await page.reload();await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===2);
+  await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
   await page.getByText('Voz aplicada: Minha voz teste',{exact:true}).waitFor();
   await page.waitForFunction(() => {const player=document.querySelector('video');return !!player && player.readyState>=1 && player.duration>=3;});
   await page.getByRole('switch',{name:'Troca de voz'}).click();
   await page.getByText('Troca desativada · o áudio original será mantido.',{exact:true}).waitFor();
+  const originalSaved=(await db.query("SELECT output_path FROM video_jobs WHERE owner_id=$1 AND status='completed' ORDER BY created_at LIMIT 1",[owner])).rows[0].output_path;
+  for(let i=0;i<25;i++) await db.query(`INSERT INTO video_jobs(id,owner_id,request_key,fingerprint,status,model,mode,orientation,prompt,video_path,image_path,duration_seconds,output_path,finished_at)
+    VALUES($1,$2,$3,'library-fixture','completed',$4,'pro','video','','uploads/unused-video','uploads/unused-image',3,$5,$6)`,
+    [randomUUID(),owner,randomUUID(),c.KLING_MODEL,originalSaved,new Date(1700000000000+i*1000)]);
+  await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===12);
+  await page.getByRole('button',{name:'Carregar mais',exact:true}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===24);
+  await page.getByRole('button',{name:'Carregar mais',exact:true}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===27);
+  assert.equal(await page.getByRole('button',{name:'Carregar mais',exact:true}).count(),0);
   assert.equal(creates,2);assert.equal(voiceConversions,1);assert.deepEqual(errors,[]);
-  console.log('PASS: desktop/mobile, native shared voice picker, purple button, saved demos, saved selection/toggle, disabled path zero STS, enabled path one STS, queue/reload, MP4 playback/download.');
+  console.log('PASS: renamed voice menu/button; saved video library auto-updates, survives reload, plays/downloads on desktop/mobile; shared voice picker, saved settings, exactly two paid simulations.');
 } finally {
   await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); await engine.close(); await rm(root,{recursive:true,force:true});
 }

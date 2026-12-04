@@ -34,6 +34,18 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
   }).fields([{ name: 'video', maxCount: 1 }, { name: 'image', maxCount: 1 }]);
 
   router.get('/config', (_req, res) => res.json({ enabled: !!c.REPLICATE_API_TOKEN, maxVideoMB: 100, maxImageMB: 10, minSeconds: 3, maxSeconds: c.KLING_ORIENTATION === 'image' ? 10 : 30 }));
+  router.get('/library',async (req,res) => {
+    const before = req.query.before === undefined ? null : z.uuid().parse(req.query.before);
+    const owner = res.locals.userId;
+    if (before && !(await db.query("SELECT id FROM video_jobs WHERE id=$1 AND owner_id=$2 AND status='completed' AND output_path IS NOT NULL",[before,owner])).rows.length)
+      throw new AppError(404,'Vídeo não encontrado.');
+    const {rows} = await db.query(`SELECT ${fields},COALESCE(finished_at,created_at) AS saved_at FROM video_jobs
+      WHERE owner_id=$1 AND status='completed' AND output_path IS NOT NULL
+      AND ($2::uuid IS NULL OR (COALESCE(finished_at,created_at),id)<(SELECT COALESCE(finished_at,created_at),id FROM video_jobs WHERE id=$2 AND owner_id=$1))
+      ORDER BY COALESCE(finished_at,created_at) DESC,id DESC LIMIT 13`,[owner,before]);
+    const videos = rows.slice(0,12),hasMore=rows.length>12;
+    res.json({videos,hasMore,nextCursor:hasMore?videos.at(-1).id:null});
+  });
   router.get('/preferences', async (_req,res) => {
     const owner = res.locals.userId;
     const saved = (await db.query('SELECT enabled,voice_id,voice_name FROM video_preferences WHERE owner_id=$1',[owner])).rows[0];

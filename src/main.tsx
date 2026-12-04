@@ -26,13 +26,15 @@ import { prepareRecording } from "./recording-quality";
 import { AdminPanel } from "./admin";
 import { ZapPanel } from "./zap";
 import { VideoPanel } from './video';
+import { VideoLibrary } from './video-library';
 import { AppErrorBoundary } from './app-error-boundary';
 
-type Page = "overview" | "voices" | "generate" | "zap" | "video";
+type Page = "overview" | "voices" | "generate" | "zap" | "video" | "videos";
 const labels: Record<Page, string> = {
   video: 'Criar vídeo',
+  videos: 'Vídeos',
   overview: "Visão geral",
-  voices: "Minhas vozes",
+  voices: "Clonar Voz",
   generate: "Gerar áudio",
   zap: "Zap",
 };
@@ -461,7 +463,7 @@ function App() {
       <aside className={"sidebar " + (mobile ? "open" : "")}>
         <Brand />
         <nav aria-label="Menu principal">
-          {(["voices", "generate", "zap", "video"] as const).map((id) => (
+          {(["voices", "generate", "zap", "video", "videos"] as const).map((id) => (
             <button
               key={id}
               className={"nav-item " + (page === id ? "active" : "")}
@@ -566,6 +568,7 @@ function App() {
           )}
           {page === "zap" && <ZapPanel notify={notify} onSessionExpired={invalidateUserSession} />}
           {page === 'video' && <VideoPanel key={session.user?.id} onSessionExpired={invalidateUserSession} />}
+          {page === 'videos' && <VideoLibrary key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === "voices" && (
             <VoiceLibrary
               voices={voices}
@@ -830,7 +833,7 @@ function VoiceLibrary({
       <div className="page-heading">
         <h1>Minhas vozes</h1>
         <button className="button primary" onClick={onAdd}>
-          Clonar voz
+          Clonar
         </button>
       </div>
       <div className="library-toolbar">
