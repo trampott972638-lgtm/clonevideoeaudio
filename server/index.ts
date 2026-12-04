@@ -1,0 +1,52 @@
+import { parseConfig } from "./config.js";
+import { createDb, migrate } from "./db.js";
+import { prepareStorage } from "./audio.js";
+import { ElevenLabs } from "./elevenlabs.js";
+import { startWorker } from "./worker.js";
+import { createApp } from "./app.js";
+import { Zap } from "./zap.js";
+
+try {
+  const c = parseConfig(process.env),
+    db = createDb(c);
+  await prepareStorage(c);
+  console.log(
+    JSON.stringify({ event: "audio_storage_ready", directory: c.DATA_DIR }),
+  );
+  await migrate(db);
+  const api = new ElevenLabs(c.ELEVENLABS_API_KEY),
+    worker = startWorker(db, c, api);
+  worker.done.catch(() => {
+    console.error(
+      "Worker indisponível. Reinicie o serviço após verificar banco e volume.",
+    );
+    process.exit(1);
+  });
+  const zap = new Zap(db, c, api);
+  await zap.start();
+  const server = createApp(db, c, api, worker.isHealthy, zap).listen(
+    c.PORT,
+    "0.0.0.0",
+    () => console.log(`Vox disponível na porta ${c.PORT}`),
+  );
+  server.requestTimeout = 300000;
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    worker.stop();
+    server.close();
+    const timeout = setTimeout(() => process.exit(1), 20000);
+    timeout.unref();
+    await worker.done;
+    await zap.stop();
+    await db.end();
+    clearTimeout(timeout);
+    process.exit(0);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+} catch (e) {
+  console.error(e instanceof Error ? e.message : "Falha ao iniciar.");
+  process.exit(1);
+}

@@ -1,0 +1,6 @@
+Expira após	Nunca
+Restringir Chave	Ativado
+Texto para fala 	Acesso
+Vozes   	                Escrita
+Histórico   Ler
+Discurso para discurso   Acesso

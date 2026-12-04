@@ -1,0 +1,1081 @@
+openapi: 3.0.3
+info:
+  title: DeepSwap API
+  version: 1.0.0
+  description: |
+    OpenAPI 3.0 definition for DeepSwap public native OpenAPI endpoints.
+
+    This specification covers video generation, text to image, image edit,
+    and task query.
+
+    Authentication supports AK and AK/SK.
+
+    For AK authentication, use `Authorization: Bearer <YOUR_API_KEY>`.
+
+    For AK/SK authentication, send `X_API_KEY`, `X_API_TS`, and `X_API_SIGN`.
+    The signature algorithm is HMAC-SHA256. For POST requests, the signature input is:
+
+    `<X_API_TS><HTTP_METHOD><REQUEST_URI><QUERY_STRING>payload=<RAW_BODY>`
+
+    For GET requests, the signature input is:
+
+    `<X_API_TS><HTTP_METHOD><REQUEST_URI><QUERY_STRING>`
+
+    AK/SK signed POST example:
+
+    ```python
+    import hashlib
+    import hmac
+    import json
+    import time
+    import urllib.request
+
+    api_key = "<YOUR_API_KEY>"
+    secret_key = "<YOUR_SECRET_KEY>"
+    host = "https://api.deepswap.ai/fs"
+    uri = "/openapi/v1/aigc/image-generation/tasks"
+    method = "POST"
+    query_string = ""
+
+    body = json.dumps({
+        "model": "fantasytwin-neogirl-plus2.0",
+        "prompt": "A cinematic portrait",
+        "size": "896:1152",
+        "resultCount": 1,
+        "media": [
+            {
+                "type": "faceImage",
+                "url": "https://example.com/face.jpg"
+            }
+        ]
+    }, separators=(",", ":"))
+
+    ts = str(int(time.time() * 1000))
+    sign_input = f"{ts}{method}{uri}{query_string}payload={body}"
+    signature = hmac.new(
+        secret_key.encode("utf-8"),
+        sign_input.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+
+    request = urllib.request.Request(
+        host + uri,
+        data=body.encode("utf-8"),
+        method=method,
+        headers={
+            "Content-Type": "application/json",
+            "X_API_KEY": api_key,
+            "X_API_TS": ts,
+            "X_API_SIGN": signature
+        }
+    )
+
+    with urllib.request.urlopen(request) as response:
+        print(response.read().decode("utf-8"))
+    ```
+
+    Use the same raw request body for signing and sending. If the request has query parameters,
+    put the raw query string in `<QUERY_STRING>` without the leading `?`, for example `locale=en`.
+    The `<REQUEST_URI>` is the API path without the gateway prefix `/fs`.
+
+    Callback behavior:
+    - If `callbackUrl` is provided in a create request, it must be an HTTPS URL and must not exceed 1024 characters.
+    - Request-level `callbackUrl` takes precedence over the global webhook URL configured in the console. If neither is configured, no callback is sent.
+    - Task completion callbacks are sent by POST with JSON body `{"eventType":"TASK","data":<TaskResponse>}`.
+    - If a webhook signing secret is configured, every callback is signed, including callbacks sent to a request-level `callbackUrl`.
+    - Signed callbacks include `X-OpenAPI-Timestamp`, `X-OpenAPI-Signature-Algorithm: HmacSHA256`, and `X-OpenAPI-Signature`.
+    - Verify the callback signature by calculating lower-case hex HMAC-SHA256 over `<timestamp>.<raw JSON body>` with the webhook signing secret.
+    - If a callback request fails, the platform retries after 30 seconds, then after 2 minutes, then after 5 minutes. Each retry delay is calculated from the previous failed callback attempt.
+
+    If callback signing is enabled for your account, DeepSwap includes these headers in callback requests:
+
+    | Header | Description |
+    | --- | --- |
+    | `X-OpenAPI-Timestamp` | Callback timestamp in milliseconds |
+    | `X-OpenAPI-Signature` | HMAC-SHA256 signature, lowercase hexadecimal |
+    | `X-OpenAPI-Signature-Algorithm` | Signature algorithm. Current value: `HmacSHA256` |
+
+    Callback signature input:
+
+    `<X-OpenAPI-Timestamp>.<RAW_BODY>`
+
+    Use the raw callback body exactly as received when verifying the signature.
+
+    Python callback signature verification example:
+
+    ```python
+    import hashlib
+    import hmac
+
+    webhook_secret = "<YOUR_WEBHOOK_SIGNING_SECRET>"
+    timestamp = request.headers["X-OpenAPI-Timestamp"]
+    received_signature = request.headers["X-OpenAPI-Signature"]
+
+    raw_body = request.get_data(as_text=False)
+    sign_input = timestamp.encode("utf-8") + b"." + raw_body
+    expected_signature = hmac.new(
+        webhook_secret.encode("utf-8"),
+        sign_input,
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected_signature, received_signature):
+        raise ValueError("invalid callback signature")
+    ```
+
+    Media rules:
+    - AIGC input images for video generation, text to image, and image edit support JPEG, JPG, PNG without alpha channel, and WEBP. Image file size must not exceed 20 MB.
+    - AIGC input videos for Reference to Video support MP4 and MOV. Reference video duration must be between 1 and 30 seconds. Reference video width and height must each be between 240 px and 4096 px, and the aspect ratio must be between 1:8 and 8:1. Video file size must not exceed 100 MB.
+    - For I2V and R2V reference images, including `firstFrame` and `referenceImage`, both image width and height must be between 240 px and 8000 px. Output image size and output video resolution are controlled by the model-specific `size` and `resolution` parameters.
+servers:
+  - url: https://api.deepswap.ai/fs
+    description: DeepSwap API
+tags:
+  - name: Video Generation
+    description: Create video generation tasks.
+  - name: Image Generation
+    description: Create text-to-image and image-edit tasks.
+  - name: Task
+    description: Query task status and result.
+security:
+  - ApiKeyBearer: []
+  - AkSkApiKey: []
+    AkSkTimestamp: []
+    AkSkSignature: []
+paths:
+  /openapi/v1/aigc/video-generation/tasks:
+    post:
+      tags:
+        - Video Generation
+      summary: Create video generation task
+      operationId: createVideoGenerationTask
+      description: |
+        Creates a video generation task. The `model` field determines the capability-specific request parameters.
+
+        Supported models:
+        - `deepvid3.0-i2v`
+        - `deepvid3.0-video-extend`
+        - `deepecho2.0-i2v`
+        - `deepecho2.0-i2v-fast`
+        - `deepecho2.0-r2v`
+        - `deepecho2.0-r2v-fast`
+        - `deepecho2.0-t2v`
+        - `deepecho2.0-t2v-fast`
+        - `deepecho2.0-video-edit`
+        - `deepecho2.0-video-edit-fast`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/DeepVid3ImageToVideoRequest'
+                - $ref: '#/components/schemas/DeepVid3VideoExtendRequest'
+                - $ref: '#/components/schemas/DeepEcho2ImageToVideoRequest'
+                - $ref: '#/components/schemas/DeepEcho2ReferenceToVideoRequest'
+                - $ref: '#/components/schemas/DeepEcho2TextToVideoRequest'
+                - $ref: '#/components/schemas/DeepEcho2VideoEditRequest'
+            examples:
+              deepvid3ImageToVideo:
+                summary: deepvid3.0-i2v
+                value:
+                  model: deepvid3.0-i2v
+                  prompt: A cinematic shot of a girl walking in the rain
+                  duration: 10
+                  outputAudio: true
+                  media:
+                    - type: firstFrame
+                      url: https://example.com/first-frame.jpg
+              deepvid3VideoExtend:
+                summary: deepvid3.0-video-extend
+                value:
+                  model: deepvid3.0-video-extend
+                  prompt: Continue the scene with smooth camera movement
+                  sourceTaskId: 3822608622070754916
+                  duration: 10
+                  outputAudio: true
+                  partialAudio: false
+              deepecho2ImageToVideo:
+                summary: deepecho2.0-i2v
+                value:
+                  model: deepecho2.0-i2v
+                  prompt: A cinematic shot of a girl walking in the rain
+                  resolution: 720p
+                  duration: 10
+                  ratio: adaptive
+                  media:
+                    - type: firstFrame
+                      url: https://example.com/first-frame.jpg
+              deepecho2ImageToVideoFast:
+                summary: deepecho2.0-i2v-fast
+                value:
+                  model: deepecho2.0-i2v-fast
+                  prompt: A cinematic shot of a girl walking in the rain
+                  resolution: 720p
+                  duration: 10
+                  ratio: adaptive
+                  media:
+                    - type: firstFrame
+                      url: https://example.com/first-frame.jpg
+              deepecho2ReferenceToVideo:
+                summary: deepecho2.0-r2v
+                value:
+                  model: deepecho2.0-r2v
+                  prompt: Create a cinematic video following the reference style
+                  resolution: 720p
+                  duration: 10
+                  ratio: '16:9'
+                  media:
+                    - type: referenceImage
+                      url: https://example.com/reference.jpg
+                    - type: referenceVideo
+                      url: https://example.com/reference.mp4
+              deepecho2ReferenceToVideoFast:
+                summary: deepecho2.0-r2v-fast
+                value:
+                  model: deepecho2.0-r2v-fast
+                  prompt: Create a cinematic video following the reference style
+                  resolution: 720p
+                  duration: 10
+                  ratio: '16:9'
+                  media:
+                    - type: referenceImage
+                      url: https://example.com/reference.jpg
+                    - type: referenceVideo
+                      url: https://example.com/reference.mp4
+              deepecho2TextToVideo:
+                summary: deepecho2.0-t2v
+                value:
+                  model: deepecho2.0-t2v
+                  prompt: A cinematic shot of a girl walking in the rain
+                  resolution: 720p
+                  duration: 10
+                  ratio: '16:9'
+              deepecho2TextToVideoFast:
+                summary: deepecho2.0-t2v-fast
+                value:
+                  model: deepecho2.0-t2v-fast
+                  prompt: A cinematic shot of a girl walking in the rain
+                  resolution: 720p
+                  duration: 10
+                  ratio: '16:9'
+              deepecho2VideoEdit:
+                summary: deepecho2.0-video-edit
+                value:
+                  model: deepecho2.0-video-edit
+                  prompt: Change the background to a sunlit garden while preserving the camera movement
+                  resolution: 720p
+                  media:
+                    - type: referenceVideo
+                      url: https://example.com/source.mp4
+                    - type: referenceImage
+                      url: https://example.com/reference.jpg
+              deepecho2VideoEditFast:
+                summary: deepecho2.0-video-edit-fast
+                value:
+                  model: deepecho2.0-video-edit-fast
+                  prompt: Change the background to a sunlit garden while preserving the camera movement
+                  resolution: 720p
+                  media:
+                    - type: referenceVideo
+                      url: https://example.com/source.mp4
+      responses:
+        '200':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /openapi/v1/aigc/image-generation/tasks:
+    post:
+      tags:
+        - Image Generation
+      summary: Create image generation or image edit task
+      operationId: createImageTask
+      description: |
+        Creates a Text to Image or Image Edit task. The `model` field determines which request schema applies.
+
+        Text to Image models:
+        - `fantasytwin-neogirl-plus2.0`: size `896:1152`; resultCount `1`, `4`, `9`
+        - `fantasytwin-neoreal-girl1.0`: size `768:1152`, `1152:768`; resultCount `1`, `4`, `9`
+        - `fantasytwin-neogirl-plus1.0`: size `768:1152`, `1152:768`; resultCount `1`, `4`, `9`
+        - `real-girl1.0`: size `512:768`; resultCount `1`, `4`, `9`
+        - `neoreal-girl1.0`: size `768:1152`, `1152:768`; resultCount `1`, `4`, `9`
+        - `neoreal-girl2.0`: size `768:1152`, `1152:768`; resultCount `1`, `4`, `9`
+
+        Image Edit models:
+        - `deepswap2.0-image-edit`: resultCount `1`, `4`, `9`
+        - `depecho1.0-image-edit`: resolution `1K`, `2K`; resultCount `1`, `2`, `3`, `4`
+        - `depecho1.0-image-edit-pro`: resolution `1K`, `2K`; resultCount `1`, `2`, `3`, `4`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/TextToImageFaceRequiredRequest'
+                - $ref: '#/components/schemas/TextToImageNoFaceRequest'
+                - $ref: '#/components/schemas/ImageEditDeepSwapRequest'
+                - $ref: '#/components/schemas/ImageEditDeepEchoRequest'
+            examples:
+              fantasytwinNeogirlPlus20:
+                summary: FantasyTwin NeoGirl Plus 2.0 Text to Image
+                value:
+                  model: fantasytwin-neogirl-plus2.0
+                  prompt: A cinematic portrait of a confident woman in soft studio light
+                  size: 896:1152
+                  resultCount: 1
+                  media:
+                    - type: faceImage
+                      url: https://example.com/face.jpg
+              fantasytwinNeorealGirl10:
+                summary: FantasyTwin NeoReal Girl 1.0 Text to Image
+                value:
+                  model: fantasytwin-neoreal-girl1.0
+                  prompt: A photorealistic fashion portrait with natural window light
+                  size: 768:1152
+                  resultCount: 1
+                  media:
+                    - type: faceImage
+                      url: https://example.com/face.jpg
+              fantasytwinNeogirlPlus10:
+                summary: FantasyTwin NeoGirl Plus 1.0 Text to Image
+                value:
+                  model: fantasytwin-neogirl-plus1.0
+                  prompt: A stylish portrait with neon reflections and shallow depth of field
+                  size: 768:1152
+                  resultCount: 1
+                  media:
+                    - type: faceImage
+                      url: https://example.com/face.jpg
+              realGirl10:
+                summary: Real Girl 1.0 Text to Image
+                value:
+                  model: real-girl1.0
+                  prompt: A natural lifestyle portrait in a sunlit cafe
+                  size: 512:768
+                  resultCount: 1
+              neorealGirl10:
+                summary: NeoReal Girl 1.0 Text to Image
+                value:
+                  model: neoreal-girl1.0
+                  prompt: A realistic studio portrait with elegant styling
+                  size: 768:1152
+                  resultCount: 1
+                  media:
+                    - type: faceImage
+                      url: https://example.com/face.jpg
+              neorealGirl20:
+                summary: NeoReal Girl 2.0 Text to Image
+                value:
+                  model: neoreal-girl2.0
+                  prompt: A high-detail portrait with cinematic lighting
+                  size: 768:1152
+                  resultCount: 1
+              imageEditDeepSwap:
+                summary: DeepSwap Image Edit
+                value:
+                  model: deepswap2.0-image-edit
+                  prompt: Remove the object from the background
+                  resultCount: 4
+                  media:
+                    - type: referenceImage
+                      url: https://example.com/input.jpg
+              imageEditDeepEcho:
+                summary: DeepEcho Image Edit
+                value:
+                  model: depecho1.0-image-edit
+                  prompt: Change the outfit to a black evening dress
+                  resolution: 1K
+                  resultCount: 4
+                  media:
+                    - type: referenceImage
+                      url: https://example.com/input.jpg
+              imageEditDeepEchoPro:
+                summary: DeepEcho Pro Image Edit
+                value:
+                  model: depecho1.0-image-edit-pro
+                  prompt: Enhance the product poster and make the text sharper
+                  resolution: 2K
+                  resultCount: 4
+                  media:
+                    - type: referenceImage
+                      url: https://example.com/input.jpg
+      responses:
+        '200':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /openapi/v1/tasks/{taskId}:
+    get:
+      tags:
+        - Task
+      summary: Query task
+      operationId: queryTask
+      description: Task query is available for 7 days after task creation.
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '3822608622070754916'
+      responses:
+        '200':
+          description: Task query result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+              examples:
+                videoSuccess:
+                  summary: Video task succeeded
+                  value:
+                    taskId: '3822608622070754916'
+                    taskStatus: SUCCEEDED
+                    submitTime: '2026-05-22T10:00:00Z'
+                    scheduledTime: '2026-05-22T10:00:03Z'
+                    endTime: '2026-05-22T10:00:30Z'
+                    videoUrl: https://example.com/output.mp4
+                imageSuccess:
+                  summary: Image task succeeded
+                  value:
+                    taskId: '3822608622070754917'
+                    taskStatus: SUCCEEDED
+                    submitTime: '2026-05-22T10:00:00Z'
+                    scheduledTime: '2026-05-22T10:00:03Z'
+                    endTime: '2026-05-22T10:00:20Z'
+                    imageUrls:
+                      - https://example.com/output-1.jpg
+                      - https://example.com/output-2.jpg
+                failed:
+                  summary: Task failed
+                  value:
+                    taskId: '3822608622070754916'
+                    taskStatus: FAILED
+                    submitTime: '2026-05-22T10:00:00Z'
+                    scheduledTime: '2026-05-22T10:00:03Z'
+                    endTime: '2026-05-22T10:00:30Z'
+                    errorCode: FileUnavailable
+                    errorMsg: input file is unavailable
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+components:
+  securitySchemes:
+    ApiKeyBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: API Key
+      description: 'Use Authorization: Bearer <YOUR_API_KEY>.'
+    AkSkApiKey:
+      type: apiKey
+      in: header
+      name: X_API_KEY
+      description: API Key used together with X_API_TS and X_API_SIGN.
+    AkSkTimestamp:
+      type: apiKey
+      in: header
+      name: X_API_TS
+      description: Current time in milliseconds.
+    AkSkSignature:
+      type: apiKey
+      in: header
+      name: X_API_SIGN
+      description: HMAC-SHA256 signature.
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            errorCode: InvalidParameter
+            errorMsg: model is required
+    Unauthorized:
+      description: Authentication failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            errorCode: InvalidApiKey
+            errorMsg: invalid api key
+  schemas:
+    CallbackUrl:
+      type: string
+      format: uri
+      maxLength: 1024
+      pattern: '^https://'
+      description: HTTPS callback URL. Request-level callback URL takes precedence over the global webhook URL. Must not exceed 1024 characters.
+    FirstFrameMediaItem:
+      type: object
+      required:
+        - type
+        - url
+      properties:
+        type:
+          type: string
+          description: First-frame image input. Use type firstFrame.
+          enum:
+            - firstFrame
+        url:
+          type: string
+          format: uri
+          description: Publicly accessible image URL. Images must be JPEG, JPG, PNG (without an alpha channel), BMP, or WEBP, at most 20 MB, with width and height each between 240 px and 8000 px and an aspect ratio between 1:8 and 8:1.
+    FaceImageMediaItem:
+      type: object
+      required:
+        - type
+        - url
+      properties:
+        type:
+          type: string
+          description: Face image input. Use type faceImage.
+          enum:
+            - faceImage
+        url:
+          type: string
+          format: uri
+          description: Publicly accessible image URL.
+    ReferenceImageMediaItem:
+      type: object
+      required:
+        - type
+        - url
+      properties:
+        type:
+          type: string
+          description: Reference image input. Use type referenceImage.
+          enum:
+            - referenceImage
+        url:
+          type: string
+          format: uri
+          description: Publicly accessible image URL. For R2V reference images, both image width and height must be between 240 px and 8000 px.
+    ReferenceToVideoMediaItem:
+      type: object
+      required:
+        - type
+        - url
+      properties:
+        type:
+          type: string
+          description: Reference image or video input. Use type referenceImage or referenceVideo.
+          enum:
+            - referenceImage
+            - referenceVideo
+        url:
+          type: string
+          format: uri
+          description: Publicly accessible media URL. Images must be JPEG, JPG, PNG (without an alpha channel), BMP, or WEBP, at most 20 MB, with width and height each between 240 px and 8000 px and an aspect ratio between 1:8 and 8:1. Each reference video must be MP4 or MOV, 1 to 15 seconds long, at least 16 FPS, at most 100 MB, with width and height each between 240 px and 4096 px and an aspect ratio between 1:8 and 8:1. The total duration of all input videos must not exceed 15 seconds.
+    VideoTaskBase:
+      type: object
+      required:
+        - model
+        - prompt
+      properties:
+        model:
+          type: string
+        prompt:
+          type: string
+          maxLength: 1500
+        callbackUrl:
+          $ref: '#/components/schemas/CallbackUrl'
+    DeepVid3ImageToVideoRequest:
+      allOf:
+        - $ref: '#/components/schemas/VideoTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - duration
+            - outputAudio
+            - media
+          properties:
+            model:
+              type: string
+              description: '`deepvid3.0-i2v`: Generate higher-quality video from a first-frame image.'
+              enum:
+                - deepvid3.0-i2v
+            duration:
+              type: integer
+              description: Video duration in seconds.
+              enum:
+                - 5
+                - 10
+                - 15
+            outputAudio:
+              type: boolean
+              description: Whether to generate audio with the video.
+            media:
+              type: array
+              description: First-frame image input. Use type firstFrame.
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/FirstFrameMediaItem'
+    DeepVid3VideoExtendRequest:
+      allOf:
+        - $ref: '#/components/schemas/VideoTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - sourceTaskId
+            - duration
+            - outputAudio
+            - partialAudio
+          properties:
+            model:
+              type: string
+              description: '`deepvid3.0-video-extend`: Extend generated videos with selectable extension duration.'
+              enum:
+                - deepvid3.0-video-extend
+            duration:
+              type: integer
+              description: Extended duration in seconds.
+              enum:
+                - 5
+                - 10
+                - 15
+            outputAudio:
+              type: boolean
+              description: Whether to generate audio with the video.
+            partialAudio:
+              type: boolean
+              description: Required. When true, only add audio to the extended segment.
+            sourceTaskId:
+              type: integer
+              format: int64
+              example: 3822608622070754916
+    DeepEcho2ImageToVideoRequest:
+      allOf:
+        - $ref: '#/components/schemas/VideoTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - resolution
+            - duration
+            - media
+          properties:
+            model:
+              type: string
+              description: Generate videos from a first-frame image with DeepEcho 2.0 or its faster Fast variant.
+              enum:
+                - deepecho2.0-i2v
+                - deepecho2.0-i2v-fast
+            resolution:
+              type: string
+              description: Output video resolution.
+              enum:
+                - 720p
+                - 1080p
+            duration:
+              type: integer
+              description: Output video duration in seconds.
+              enum:
+                - 5
+                - 10
+                - 15
+                - 20
+                - 25
+                - 30
+            ratio:
+              type: string
+              description: Output aspect ratio. The default adaptive mode automatically selects a suitable aspect ratio based on the input media and prompt intent.
+              default: adaptive
+              enum:
+                - adaptive
+                - '21:9'
+                - '16:9'
+                - '9:16'
+                - '1:1'
+                - '3:4'
+                - '4:3'
+            media:
+              type: array
+              description: First-frame image input. Use type firstFrame. Provide one image. Images must be JPEG, JPG, PNG (without an alpha channel), BMP, or WEBP, at most 20 MB, with width and height each between 240 px and 8000 px and an aspect ratio between 1:8 and 8:1.
+              minItems: 1
+              maxItems: 1
+              items:
+                $ref: '#/components/schemas/FirstFrameMediaItem'
+    DeepEcho2ReferenceToVideoRequest:
+      allOf:
+        - $ref: '#/components/schemas/VideoTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - resolution
+            - duration
+            - media
+          properties:
+            model:
+              type: string
+              description: Generate videos from reference images or videos with DeepEcho 2.0 or its faster Fast variant.
+              enum:
+                - deepecho2.0-r2v
+                - deepecho2.0-r2v-fast
+            resolution:
+              type: string
+              description: Output video resolution.
+              enum:
+                - 720p
+                - 1080p
+            duration:
+              type: integer
+              description: Output video duration in seconds. With reference images, choose 5, 10, 15, 20, 25, or 30. When any reference video is provided, choose 5, 10, or 15. Total input video duration plus output duration must not exceed 30 seconds.
+              enum:
+                - 5
+                - 10
+                - 15
+                - 20
+                - 25
+                - 30
+            ratio:
+              type: string
+              description: Output aspect ratio. The default adaptive mode automatically selects a suitable aspect ratio based on the input media and prompt intent.
+              default: adaptive
+              enum:
+                - adaptive
+                - '21:9'
+                - '16:9'
+                - '9:16'
+                - '1:1'
+                - '3:4'
+                - '4:3'
+            media:
+              type: array
+              description: Reference inputs. Use type referenceImage or referenceVideo. Provide at least one reference, with at most 10 images and 3 videos (13 items total). Each reference video must be MP4 or MOV, 1 to 15 seconds long, at least 16 FPS, at most 100 MB, with width and height each between 240 px and 4096 px and an aspect ratio between 1:8 and 8:1. The total duration of all input videos must not exceed 15 seconds.
+              minItems: 1
+              maxItems: 13
+              items:
+                $ref: '#/components/schemas/ReferenceToVideoMediaItem'
+    DeepEcho2TextToVideoRequest:
+      allOf:
+        - $ref: '#/components/schemas/VideoTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - resolution
+            - duration
+          properties:
+            model:
+              type: string
+              description: Generate videos from text with DeepEcho 2.0 or its faster Fast variant.
+              enum:
+                - deepecho2.0-t2v
+                - deepecho2.0-t2v-fast
+            resolution:
+              type: string
+              description: Output video resolution.
+              enum:
+                - 720p
+                - 1080p
+            duration:
+              type: integer
+              description: Output video duration in seconds.
+              enum:
+                - 5
+                - 10
+                - 15
+                - 20
+                - 25
+                - 30
+            ratio:
+              type: string
+              description: Output aspect ratio. The default adaptive mode automatically selects a suitable aspect ratio based on the input media and prompt intent.
+              default: adaptive
+              enum:
+                - adaptive
+                - '21:9'
+                - '16:9'
+                - '9:16'
+                - '1:1'
+                - '3:4'
+                - '4:3'
+    VideoEditMediaItem:
+      type: object
+      required:
+        - type
+        - url
+      properties:
+        type:
+          type: string
+          description: Source video or optional reference image. Use type referenceVideo or referenceImage.
+          enum:
+            - referenceVideo
+            - referenceImage
+        url:
+          type: string
+          format: uri
+          description: Publicly accessible media URL. The source video must be MP4 or MOV, 2 to 15 seconds long, at least 16 FPS, at most 100 MB, with width and height each between 240 px and 4096 px and an aspect ratio between 1:8 and 8:1. Images must be JPEG, JPG, PNG (without an alpha channel), BMP, or WEBP, at most 20 MB, with width and height each between 240 px and 8000 px and an aspect ratio between 1:8 and 8:1.
+    DeepEcho2VideoEditRequest:
+      allOf:
+        - $ref: '#/components/schemas/VideoTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - resolution
+            - media
+          properties:
+            model:
+              type: string
+              description: Edit a source video using a prompt and optional reference images. Output duration and aspect ratio follow the source video.
+              enum:
+                - deepecho2.0-video-edit
+                - deepecho2.0-video-edit-fast
+            resolution:
+              type: string
+              description: Output video resolution.
+              enum:
+                - 720p
+                - 1080p
+            media:
+              type: array
+              minItems: 1
+              maxItems: 11
+              description: One source video with type referenceVideo and up to 10 optional images with type referenceImage. The source video must be 2 to 15 seconds long. Output duration and aspect ratio follow the source video.
+              items:
+                $ref: '#/components/schemas/VideoEditMediaItem'
+    ImageTaskBase:
+      type: object
+      required:
+        - model
+        - prompt
+      properties:
+        model:
+          type: string
+        prompt:
+          type: string
+        callbackUrl:
+          $ref: '#/components/schemas/CallbackUrl'
+    TextToImageFaceRequiredRequest:
+      allOf:
+        - $ref: '#/components/schemas/ImageTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - size
+            - resultCount
+            - media
+          properties:
+            model:
+              type: string
+              description: Text to Image models that require a face image.
+              enum:
+                - fantasytwin-neogirl-plus2.0
+                - fantasytwin-neoreal-girl1.0
+                - fantasytwin-neogirl-plus1.0
+                - neoreal-girl1.0
+            size:
+              type: string
+              description: |
+                Output image size. Supported values depend on `model`:
+                - `fantasytwin-neogirl-plus2.0`: `896:1152`
+                - `fantasytwin-neoreal-girl1.0`: `768:1152`, `1152:768`
+                - `fantasytwin-neogirl-plus1.0`: `768:1152`, `1152:768`
+                - `neoreal-girl1.0`: `768:1152`, `1152:768`
+              enum:
+                - 896:1152
+                - 768:1152
+                - 1152:768
+              example: 896:1152
+            resultCount:
+              type: integer
+              description: Supported values are 1, 4, and 9.
+              enum:
+                - 1
+                - 4
+                - 9
+            media:
+              type: array
+              minItems: 1
+              description: Face image input. Use type faceImage.
+              items:
+                $ref: '#/components/schemas/FaceImageMediaItem'
+    TextToImageNoFaceRequest:
+      allOf:
+        - $ref: '#/components/schemas/ImageTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - size
+            - resultCount
+          properties:
+            model:
+              type: string
+              description: Text to Image models that do not require a face image.
+              enum:
+                - real-girl1.0
+                - neoreal-girl2.0
+            size:
+              type: string
+              description: |
+                Output image size. Supported values depend on `model`:
+                - `real-girl1.0`: `512:768`
+                - `neoreal-girl2.0`: `768:1152`, `1152:768`
+              enum:
+                - 512:768
+                - 768:1152
+                - 1152:768
+              example: 512:768
+            resultCount:
+              type: integer
+              description: Supported values are 1, 4, and 9.
+              enum:
+                - 1
+                - 4
+                - 9
+    ImageEditDeepSwapRequest:
+      allOf:
+        - $ref: '#/components/schemas/ImageTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - resultCount
+            - media
+          properties:
+            model:
+              type: string
+              description: '`deepswap2.0-image-edit`: General image edit model.'
+              enum:
+                - deepswap2.0-image-edit
+            resultCount:
+              type: integer
+              description: Supported values are 1, 4, and 9.
+              enum:
+                - 1
+                - 4
+                - 9
+            media:
+              type: array
+              description: Reference image input. Use type referenceImage.
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/ReferenceImageMediaItem'
+    ImageEditDeepEchoRequest:
+      allOf:
+        - $ref: '#/components/schemas/ImageTaskBase'
+        - type: object
+          required:
+            - model
+            - prompt
+            - resolution
+            - resultCount
+            - media
+          properties:
+            model:
+              type: string
+              description: |
+                `depecho1.0-image-edit`: Image edit model supporting 1K and 2K output.
+                `depecho1.0-image-edit-pro`: Pro image edit model supporting 1K and 2K output.
+              enum:
+                - depecho1.0-image-edit
+                - depecho1.0-image-edit-pro
+            resolution:
+              type: string
+              description: Output resolution. Supported values are 1K and 2K.
+              enum:
+                - 1K
+                - 2K
+              example: 1K
+            resultCount:
+              type: integer
+              description: Supported values are 1, 2, 3, and 4.
+              enum:
+                - 1
+                - 2
+                - 3
+                - 4
+            media:
+              type: array
+              description: Reference image input. Use type referenceImage.
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/ReferenceImageMediaItem'
+    CreateTaskResponse:
+      type: object
+      properties:
+        taskId:
+          type: string
+          description: Snowflake task ID.
+          example: '3822608622070754916'
+        taskStatus:
+          type: string
+          enum:
+            - PENDING
+    TaskResponse:
+      type: object
+      properties:
+        taskId:
+          type: string
+          example: '3822608622070754916'
+        taskStatus:
+          type: string
+          enum:
+            - PENDING
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - UNKNOWN
+        submitTime:
+          type: string
+          format: date-time
+        scheduledTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        videoUrl:
+          type: string
+          format: uri
+        imageUrls:
+          type: array
+          description: Image output URLs in result order, including individual images and any generated grid image. The number of URLs may exceed resultCount when a grid image is included.
+          items:
+            type: string
+            format: uri
+        errorCode:
+          $ref: '#/components/schemas/OpenApiErrorCode'
+        errorMsg:
+          type: string
+    ErrorResponse:
+      type: object
+      properties:
+        errorCode:
+          $ref: '#/components/schemas/OpenApiErrorCode'
+        errorMsg:
+          type: string
+    OpenApiErrorCode:
+      type: string
+      enum:
+        - InvalidApiKey
+        - InvalidParameter
+        - InappropriateContent
+        - FileUnavailable
+        - FileUploadFailed
+        - ModelTimeout
+        - ModelProcessingFailed
+        - ConcurrencyLimitExceeded
+        - InsufficientBalance
+        - TaskNotFound
+        - TaskExpired
+        - InternalError

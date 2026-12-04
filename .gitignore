@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-server/
+dist-tests/
+.env
+data/
+test-results/
+playwright-report/
+*.log
+.npm-cache/

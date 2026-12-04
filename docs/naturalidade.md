@@ -1,0 +1,31 @@
+# Naturalidade na geração de voz
+
+Pesquisa na documentação oficial da ElevenLabs e implementação no projeto. A opção continua em **Gerar áudio**, vale por envio e começa desmarcada.
+
+## O que a documentação sustenta
+
+- [Guia de Text to Speech](https://elevenlabs.io/docs/eleven-creative/playground/text-to-speech): voz e amostras têm grande influência no resultado. Aumentar demais a estabilidade pode deixar a voz monótona; reduzir demais pode produzir interpretações erráticas. A documentação sugere aproximadamente 0,5 de estabilidade, 0,75 de similaridade e estilo zero como ponto de partida, não como garantia.
+- [Pausas](https://elevenlabs.io/docs/pt/help-center/product/core-capabilities/text-to-speech/how-can-i-add-pauses): Multilingual v2 aceita `<break time="...s" />`, até três segundos. O uso excessivo pode produzir aceleração, ruídos ou outros artefatos. Reticências podem comunicar hesitação ou nervosismo, e não são uma solução genérica para naturalidade.
+- [Boas práticas](https://elevenlabs.io/docs/overview/capabilities/text-to-speech/best-practices): contexto, pontuação, pausas e escolha da voz influenciam a interpretação. Os recursos variam entre modelos. V3/V4 usam outras formas de controle e não aceitam as mesmas tags SSML de pausa.
+- [Contrato da geração](https://elevenlabs.io/docs/api-reference/text-to-speech/convert): `voice_settings` pode ser informado somente para uma requisição, sobrepondo as configurações armazenadas sem editá-las.
+- [Campos das configurações](https://elevenlabs.io/docs/api-reference/voices/settings/get-default): estabilidade controla a variação, similaridade busca aderência à voz, estilo controla exagero de estilo, speaker boost reforça similaridade e velocidade 1 mantém o multiplicador padrão.
+
+## Decisão adotada
+
+Manter Multilingual v2 como padrão (V2) e oferecer V4 como escolha explícita por geração. Não trocar automaticamente entre modelos. V2 mantém seu preparo de texto e pausas SSML; V4 tem um prompt separado para pontuação e interpretação conversacional e não recebe pausas SSML geradas pela aplicação. O campo de seleção permite somente uma versão. O limite para V4 nesta integração é 2.000 caracteres, conforme a recomendação de confiabilidade do endpoint `POST /v1/text-to-dialogue`; V2 mantém 10.000.
+
+O prompt passa a analisar grupos de sentido, vocativos, perguntas claras e transições, preservando as palavras. Proíbe pausas mecânicas em todas as vírgulas, fragmentação em frases muito curtas, emoções inventadas e uso indiscriminado de reticências. Dois pontos seguidos (`..`) não são um comando confiável documentado e são recusados; dois-pontos (`:`) são pontuação sintática, não uma pausa universal.
+
+O OpenRouter retorna um plano de inserções com sinais permitidos e durações numéricas fechadas em V2. Em V4, após os testes reais mostrarem vírgulas sem sentido no plano de índices, o contrato passou a pedir uma mensagem pontuada e uma direção de interpretação fechada. O servidor alinha todos os tokens da proposta ao original, extrai pontuação e `[short pause]`, e converte em inserções validadas. A capitalização sugerida não é copiada livremente: o servidor só permite elevar a primeira letra no início de frases, mantendo as demais letras e a escrita de identificadores; mudanças de palavras, acentos, valores, URLs ou pontuação existente são rejeitadas. O backend mantém o texto original como fonte, monta as tags e valida orçamento, espaçamento, duração total e comprimento final. Tags livres, palavras novas e instruções arbitrárias continuam proibidas na resposta da IA. Em V2, o backend não permite pausas explícitas abaixo de 18 tokens. Em V4, a IA pode escolher uma instrução fixa de conversa calma, sem pressa, e posições de `[short pause]` entre ideias: no máximo uma pausa por 12 tokens, até quatro, com intervalo mínimo de oito tokens e sem pausas nas bordas. O servidor exige pontuação adequada na posição e não acrescenta instruções se já houver marcações no texto. Não são gerados risos, suspiros, emoções teatrais, alterações de sotaque ou pausas longas. Nenhum recurso depende de a IA reescrever o texto. Uma resposta inválida conserva o texto original.
+
+O perfil opcional de interpretação usa estabilidade 0,45, similaridade 0,75, estilo zero, speaker boost ligado e multiplicador de velocidade 1. A escolha de 0,45 é uma hipótese moderada de engenharia, próxima do ponto inicial descrito na documentação. Nenhuma fonte afirma que esse número é ideal para toda voz. O perfil só é enviado nas tarefas marcadas; tarefas desmarcadas mantêm o contrato anterior, sem chamada ao OpenRouter, inserção automática de controles ou sobreposição das configurações de voz.
+
+## Verificação e limites
+
+Os testes verificam conteúdo e chamadas HTTP, preservação de palavras, construção de tags, proteção contra instruções no plano, recusa de pausas excessivas, opção ligada/desligada e os parâmetros enviados ao sintetizador. Não são uma avaliação auditiva: respostas dos provedores são simuladas.
+
+Para confirmar o ganho na conta real, gere o mesmo trecho com a mesma voz, com a opção ligada e desligada, e compare clareza, fluência, pausas, entonação e fidelidade à pessoa. Use mensagens curtas e um texto maior com transição de assunto. Essa comparação consome as gerações explicitamente solicitadas; o sistema não faz múltiplas tentativas automáticas. Amostras monótonas, ruído ou características do clone podem continuar limitando o resultado. Pontuação e pausas alteram a interpretação e não garantem o ritmo exato da pessoa original.
+
+Os padrões reais `pede, pro, Bruno` e `você, tá` foram incluídos nas regressões. O validador V4 recusa inserções depois de artigos/preposições/conjunções e entre pronomes e formas verbais comuns, além de rejeitar mudanças de pontuação existente. Essas regras bloqueiam os erros observados; não são uma prova automática de qualidade gramatical ou sonora em qualquer frase. O teste real deve ser repetido após alterar o prompt.
+
+O modelo padrão de ajuste de texto é GPT-4.1 completo (`openai/gpt-4.1`), configurável em `OPENROUTER_MODEL`. Uma variável antiga com Nano continua prevalecendo e deve ser atualizada explicitamente no ambiente local e no Railway. A troca de modelo não garante ganho sonoro; compare textos e áudios reais.

@@ -1,0 +1,6 @@
+# Keep source files and Linux deployment scripts consistent across systems.
+* text=auto eol=lf
+
+# Windows launchers use native Windows line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
