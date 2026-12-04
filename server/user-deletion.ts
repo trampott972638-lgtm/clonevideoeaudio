@@ -22,12 +22,15 @@ export class UserDeletion {
         if (!(await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [owner])).rows.length) throw new AppError(404, 'Acesso não encontrado.');
         await client.query('UPDATE users SET active=false,deleting_at=COALESCE(deleting_at,now()) WHERE id=$1', [owner]);
         await client.query('DELETE FROM sessions WHERE user_id=$1', [owner]);
+        await client.query("UPDATE environment_jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE owner_id=$1 AND status='pending'", [owner]);
         await client.query("UPDATE video_jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE owner_id=$1 AND status='pending'", [owner]);
         await client.query("UPDATE jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE voice_id IN (SELECT id FROM voices WHERE owner_id=$1) AND status='pending'", [owner]);
         await client.query("UPDATE zap_messages SET status='failed',error='Acesso em exclusão.' WHERE owner_id=$1 AND status='pending'", [owner]);
         await client.query("UPDATE zap_recordings SET status='failed',error='Acesso em exclusão.' WHERE owner_id=$1 AND status='pending'", [owner]);
       });
       await this.zap.connections.revoke(owner);
+      if ((await this.db.query("SELECT id FROM environment_jobs WHERE owner_id=$1 AND status='processing'",[owner])).rows.length)
+        throw new AppError(409,'O acesso foi encerrado. Aguarde a preparação do ambiente terminar e clique em Excluir novamente.');
       if ((await this.db.query("SELECT id FROM video_jobs WHERE owner_id=$1 AND status IN ('preparing','submitting','processing','downloading')", [owner])).rows.length)
         throw new AppError(409, 'O acesso foi encerrado. Aguarde a geração do vídeo terminar e clique em Excluir novamente.');
       this.zap.cancelPreviewPreparation(owner);
@@ -42,6 +45,9 @@ export class UserDeletion {
         this.db.query('SELECT id,audio_path FROM zap_previews WHERE owner_id=$1', [owner]),
       ]);
       const files = new Set<string>();
+      for (const image of (await this.db.query('SELECT scene_path,face_path,output_path,id FROM environment_jobs WHERE owner_id=$1',[owner])).rows) {
+        for (const file of [image.scene_path,image.face_path,image.output_path,`outputs/environment-${image.id}.png.part`,`outputs/environment-${image.id}.png`]) if (file) files.add(file);
+      }
       const add = (value: unknown) => { if (typeof value === 'string' && value) files.add(value); };
       for (const video of (await this.db.query('SELECT id,video_path,image_path,output_path FROM video_jobs WHERE owner_id=$1', [owner])).rows) {
         add(video.video_path); add(video.image_path); add(video.output_path);

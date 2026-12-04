@@ -27,10 +27,12 @@ import { AdminPanel } from "./admin";
 import { ZapPanel } from "./zap";
 import { VideoPanel } from './video';
 import { VideoLibrary } from './video-library';
+import { PrepareEnvironment } from './prepare-environment';
 import { AppErrorBoundary } from './app-error-boundary';
 
-type Page = "overview" | "voices" | "generate" | "zap" | "video" | "videos";
+type Page = "overview" | "voices" | "generate" | "zap" | "prepare" | "video" | "videos";
 const labels: Record<Page, string> = {
+  prepare: 'Preparar ambiente',
   video: 'Criar vídeo',
   videos: 'Vídeos',
   overview: "Visão geral",
@@ -463,7 +465,7 @@ function App() {
       <aside className={"sidebar " + (mobile ? "open" : "")}>
         <Brand />
         <nav aria-label="Menu principal">
-          {(["voices", "generate", "zap", "video", "videos"] as const).map((id) => (
+          {(["voices", "generate", "zap", "prepare", "video", "videos"] as const).map((id) => (
             <button
               key={id}
               className={"nav-item " + (page === id ? "active" : "")}
@@ -568,6 +570,7 @@ function App() {
           )}
           {page === "zap" && <ZapPanel notify={notify} onSessionExpired={invalidateUserSession} />}
           {page === 'video' && <VideoPanel key={session.user?.id} onSessionExpired={invalidateUserSession} />}
+          {page === 'prepare' && <PrepareEnvironment key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === 'videos' && <VideoLibrary key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === "voices" && (
             <VoiceLibrary

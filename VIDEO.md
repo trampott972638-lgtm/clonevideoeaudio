@@ -2,6 +2,22 @@
 
 O vídeo original fornece movimento e expressões; a imagem normal ou editada fornece aparência, roupa e cenário. O modelo recria o vídeo: não é uma simples colagem de rosto e não garante fidelidade perfeita, especialmente com animais, oclusões, perfis e movimentos rápidos. A imagem deve ter enquadramento semelhante ao vídeo. A edição da imagem é feita antes do envio; o painel recebe somente os dois arquivos.
 
+## Preparar ambiente
+
+Menu independente, acima de Criar vídeo. Recebe uma foto de rosto nítido e um print do vídeo original com uma pessoa em destaque. Gera uma imagem PNG para baixar e enviar manualmente na criação de vídeo. Não altera o processamento Kling, as configurações de voz ou a seleção do modelo de texto.
+
+Usa a variável existente `OPENROUTER_API_KEY`, com saldo e acesso ao modelo `openai/gpt-image-2.6-sunburst`. O modelo de imagem é fixado separadamente de `OPENROUTER_MODEL`. Não é necessária uma chave direta da OpenAI. Reinicie o servidor após configurar a chave; a migração aditiva 22 cria a fila própria de imagens.
+
+A integração usa `POST https://openrouter.ai/api/v1/images`, duas `input_references` identificadas no prompt (cenário primeiro, identidade depois), `quality=high`, uma imagem por chamada e retorno base64 PNG. O tamanho acompanha a proporção do print, com lado maior de 2048 px e arredondamento para múltiplos de 16. A validação final exige uma imagem compatível com Criar vídeo.
+
+O prompt fica exclusivamente no servidor em `server/environment-image.ts`. Define explicitamente a identidade facial a preservar, a região mínima de edição, os elementos fixos do cenário e a integração de luz, textura, foco e oclusões. Mantém corpo, roupa, pose, expressão e cabelo do cenário; não transfere o fundo da foto do rosto. A edição generativa não garante identidade perfeita nem preservação de todos os pixels: confira o resultado antes de gerar o vídeo.
+
+Os resultados ficam no volume persistente e reaparecem ao voltar ao menu. Listagem, imagem e download exigem a conta proprietária; uploads usam autenticação e CSRF existentes. A fila limita um pedido ativo por usuário e dez no total. A mesma chave de solicitação não gera outro pedido. Não há repetição automática de chamadas pagas. Uma resposta incerta ou um reinício durante a chamada exige conferir o histórico da OpenRouter; checkpoints locais válidos são recuperados. Fotos de entrada são removidas ao finalizar; a exclusão administrativa da conta remove os arquivos desse fluxo e aguarda gerações ativas.
+
+Validação: `npm run build`, `npm test` e `npm run test:environment:ui`. Os testes simulam o provedor pago; verificar semelhança facial e qualidade visual exige uma edição real com saldo.
+
+Referências consultadas: https://openrouter.ai/openai/gpt-image-2.6-sunburst · https://openrouter.ai/docs/guides/overview/multimodal/image-generation · https://developers.openai.com/api/docs/guides/image-prompting
+
 ## Ativação
 
 Na configuração secreta do servidor (Railway Variables ou `.env` local):

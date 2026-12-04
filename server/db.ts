@@ -172,6 +172,18 @@ export async function migrate(db: Db) {
       await client.query("CREATE TABLE video_preferences(owner_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, enabled boolean NOT NULL DEFAULT false, voice_id text, voice_name text)");
       await client.query('INSERT INTO schema_migrations(version) VALUES(21)');
     }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=22')).rows.length) {
+      await client.query(`CREATE TABLE environment_jobs (
+        id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        request_key uuid NOT NULL, fingerprint text NOT NULL, model text NOT NULL,
+        status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','completed','failed','uncertain')),
+        scene_path text NOT NULL, face_path text NOT NULL, output_path text, error text,
+        created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz,
+        UNIQUE(owner_id,request_key)
+      )`);
+      await client.query('CREATE INDEX environment_jobs_owner ON environment_jobs(owner_id,created_at DESC)');
+      await client.query('INSERT INTO schema_migrations(version) VALUES(22)');
+    }
   });
 }
 export const schema = `

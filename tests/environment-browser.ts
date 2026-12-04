@@ -1,0 +1,66 @@
+// Real browser and upload/download with a simulated paid image provider.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { chromium } from 'playwright';
+import { testDb } from './helpers.js';
+import { parseConfig } from '../server/config.js';
+import { prepareStorage } from '../server/audio.js';
+import { createApp } from '../server/app.js';
+import { ElevenLabs } from '../server/elevenlabs.js';
+import { cookieName, newSession } from '../server/auth.js';
+import { environmentTick } from '../server/environment-worker.js';
+
+const root=await mkdtemp(path.join(tmpdir(),'vox-environment-browser-'));
+const c=parseConfig({DATABASE_URL:'test',APP_ORIGIN:'http://localhost',ADMIN_PASSWORD:'test',ELEVENLABS_API_KEY:'fake',OPENROUTER_API_KEY:'fake-router',DATA_DIR:root});
+const {db,engine}=await testDb();await prepareStorage(c);
+const owner=randomUUID();
+await db.query('INSERT INTO users(id,username,name,password_hash) VALUES($1,$2,$2,$3)',[owner,'environment-browser',c.ADMIN_PASSWORD_HASH]);
+const session=await newSession(db,{role:'user',userId:owner});
+const fixture=path.join(root,'fixture.png');
+await promisify(execFile)(c.FFMPEG_PATH,['-v','error','-f','lavfi','-i','color=c=blue:s=640x360','-frames:v','1','-y',fixture]);
+const png=await readFile(fixture);
+const server=createApp(db,c,new ElevenLabs('fake',async () => {throw new Error('No audio API');})).listen(0,'127.0.0.1');
+await new Promise<void>(resolve => server.once('listening',resolve));
+const origin='http://127.0.0.1:'+(server.address() as {port:number}).port;c.APP_ORIGIN=origin;
+const executablePath=['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
+const browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
+try {
+  const context=await browser.newContext({viewport:{width:1365,height:1000},acceptDownloads:true});
+  await context.addCookies([{name:cookieName,value:session.token,url:origin,httpOnly:true}]);
+  const page=await context.newPage();const errors:string[]=[];
+  page.on('pageerror',e => errors.push(e.message));
+  await page.goto(origin);
+  const nav=page.getByRole('navigation',{name:'Menu principal'});
+  await nav.getByRole('button',{name:'Preparar ambiente',exact:true}).click();
+  const navLabels=await nav.getByRole('button').allTextContents();
+  assert.equal(navLabels.indexOf('Criar vídeo'),navLabels.indexOf('Preparar ambiente')+1);
+  await page.getByRole('heading',{name:'Preparar ambiente',exact:true}).waitFor();
+  await page.getByLabel('Foto do rosto',{exact:true}).setInputFiles(fixture);
+  await page.getByLabel('Print do cenário',{exact:true}).setInputFiles(fixture);
+  const submitted=page.waitForResponse(r => r.url().endsWith('/api/environments')&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'Preparar ambiente',exact:true}).last().click();
+  assert.equal((await submitted).status(),202);
+  await page.getByText('Na fila',{exact:true}).waitFor();
+  await nav.getByRole('button',{name:'Criar vídeo',exact:true}).click();
+  await page.getByRole('heading',{name:'Criar vídeo',exact:true}).waitFor();
+  let calls=0;await environmentTick(db,c,{generate:async () => {calls++;return png;}});
+  await nav.getByRole('button',{name:'Preparar ambiente',exact:true}).click();
+  await page.getByText('Ambiente pronto',{exact:true}).waitFor();
+  const image=page.getByRole('img',{name:'Rosto aplicado ao cenário original'});
+  await image.waitFor();await page.waitForFunction(() => (document.querySelector('.environment-image') as HTMLImageElement)?.naturalWidth>0);
+  const downloading=page.waitForEvent('download');await page.getByRole('link',{name:'Baixar imagem'}).click();
+  const download=await downloading;assert.equal(download.suggestedFilename(),'ambiente-preparado.png');
+  assert.deepEqual(await readFile((await download.path())!),png);
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth<=window.innerWidth),true);
+  assert.deepEqual(errors,[]);assert.equal(calls,1);
+  console.log('PASS: menu order, upload, navigation, saved preview, PNG download and mobile layout.');
+} finally {
+  await browser.close();await new Promise<void>(resolve => server.close(() => resolve()));await engine.close();await rm(root,{recursive:true,force:true});
+}

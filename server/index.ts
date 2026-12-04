@@ -6,6 +6,7 @@ import { startWorker } from "./worker.js";
 import { createApp } from "./app.js";
 import { Zap } from "./zap.js";
 import { startVideoWorker } from './video-worker.js';
+import { startEnvironmentWorker } from './environment-worker.js';
 
 try {
   const c = parseConfig(process.env),
@@ -18,6 +19,11 @@ try {
   const api = new ElevenLabs(c.ELEVENLABS_API_KEY),
     worker = startWorker(db, c, api);
   const zap = new Zap(db, c, api);
+  const environmentWorker = startEnvironmentWorker(db,c);
+  environmentWorker.done.catch(() => {
+    console.error('Preparação de ambientes indisponível. Verifique o banco e reinicie o serviço.');
+    process.exit(1);
+  });
   const videoWorker = startVideoWorker(db, c, undefined, {
     allowed: (owner,voice) => zap.allowed(owner,voice),
     convertVoice: (voice,input,output) => api.convertVoice(voice,input,output),
@@ -45,11 +51,13 @@ try {
     shuttingDown = true;
     worker.stop();
     videoWorker.stop();
+    environmentWorker.stop();
     server.close();
     const timeout = setTimeout(() => process.exit(1), 20000);
     timeout.unref();
     await worker.done;
     await videoWorker.done;
+    await environmentWorker.done;
     await zap.stop();
     await db.end();
     clearTimeout(timeout);
