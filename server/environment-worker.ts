@@ -8,7 +8,7 @@ import { AppError } from './errors.js';
 
 const paths = (id: string) => [`outputs/environment-${id}.png.part`,`outputs/environment-${id}.png`];
 async function cleanup(c: Config, job: any) {
-  await Promise.all([job.scene_path,job.face_path].map(file => rm(dataPath(c,file),{force:true}).catch(() => {})));
+  await Promise.all([job.scene_path,job.face_path,...(job.reference_paths||[])].map(file => rm(dataPath(c,file),{force:true}).catch(() => {})));
 }
 
 export async function recoverEnvironmentJobs(db: Db, c: Config) {
@@ -49,9 +49,14 @@ export async function environmentTick(db: Db, c: Config, provider: EnvironmentPr
       const faceType = await validateImage(c,dataPath(c,job.face_path));
       const scene = await imageDataUrl(dataPath(c,job.scene_path),sceneType.mime);
       const face = await imageDataUrl(dataPath(c,job.face_path),faceType.mime);
+      const references:string[]=[];
+      for(const file of job.reference_paths||[]) {
+        const type=await validateImage(c,dataPath(c,file));
+        references.push(await imageDataUrl(dataPath(c,file),type.mime));
+      }
       const size = await sceneOutputSize(c,dataPath(c,job.scene_path));
       sent = true;
-      const result = await provider.generate(scene,face,job.model,size);
+      const result = await provider.generate(scene,face,job.model,size,references);
       await writeFile(dataPath(c,temporary),result,{flag:'wx'});
       await validateImage(c,dataPath(c,temporary));
       await rename(dataPath(c,temporary),dataPath(c,output));

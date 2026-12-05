@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { AppError } from './errors.js';
 
 export type VideoPrediction = { id: string; status: string; output?: unknown; error?: unknown };
-export type KlingInput = { model: string; mode: string; orientation: string; prompt: string; image: string; video: string };
+export type KlingInput = { model: string; mode: string; orientation: string; prompt: string; image: string; video: string; referenceImages?:string[] };
 export interface VideoProvider {
   upload(file: string, name: string, type: string): Promise<string>;
   create(input: KlingInput): Promise<VideoPrediction>;
@@ -69,10 +69,13 @@ export class Kling implements VideoProvider {
   }
 
   async create(input: KlingInput) {
+    const payload=input.model==='kwaivgi/kling-v4.0'
+      ? {base_video:input.video,reference_images:[input.image,...(input.referenceImages||[])],prompt:input.prompt,resolution:input.mode==='pro'?'1080p':'720p'}
+      : { image: input.image, video: input.video, mode: input.mode,
+        character_orientation: input.orientation, prompt: input.prompt, keep_original_sound: true };
     const data = await this.call('/models/' + input.model + '/predictions', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Cancel-After': '1h' },
-      body: JSON.stringify({ input: { image: input.image, video: input.video, mode: input.mode,
-        character_orientation: input.orientation, prompt: input.prompt, keep_original_sound: true } }),
+      body: JSON.stringify({ input: payload }),
     }, true);
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(data.id || '')) throw new AppError(502, 'A Replicate não confirmou o identificador. Confira sua conta antes de repetir.', true);
     return data as VideoPrediction;
@@ -92,6 +95,10 @@ export class Kling implements VideoProvider {
           await response.body?.cancel();
           url = deliveryUrl(new URL(response.headers.get('location') || '', url).href);
           continue;
+        }
+        if ([404,410].includes(response.status)) {
+          await response.body?.cancel();
+          throw new AppError(422,'O arquivo gerado não está mais disponível na Replicate para download. Nenhuma nova geração foi solicitada.');
         }
         if (!response.ok || !response.body) throw new AppError(503, 'Não foi possível salvar o vídeo final. Tentaremos novamente.');
         const max = 500 * 1024 * 1024;

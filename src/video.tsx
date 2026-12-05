@@ -4,8 +4,9 @@ import { LoaderCircle } from './icons';
 import { VideoVoiceControls, type VideoVoiceSettings } from './video-voice-controls';
 import { SavedVideo } from './saved-video';
 
-type VideoJob = { id: string; status: string; error: string | null; warning?: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null };
-type Limits = { enabled: boolean; maxVideoMB: number; maxImageMB: number; minSeconds: number; maxSeconds: number };
+type VideoJob = { id: string; status: string; error: string | null; warning?: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null; model?:string };
+type Limits = { enabled: boolean; faceReferencesEnabled?:boolean; maxVideoMB: number; maxImageMB: number; minSeconds: number; maxSeconds: number; referenceMaxSeconds?:number };
+const faceInputs=[['face_front','De frente, séria'],['face_smile','De frente, sorrindo'],['face_left','Lado esquerdo'],['face_right','Lado direito']] as const;
 const active = (job: VideoJob) => ['pending','preparing','submitting','processing','downloading'].includes(job.status);
 const labels: Record<string, string> = { pending: 'Na fila', preparing: 'Enviando para o Kling…', submitting: 'Iniciando geração…', processing: 'Criando seu vídeo…', downloading: 'Salvando seu vídeo…', completed: 'Vídeo pronto', failed: 'Não foi possível criar o vídeo', uncertain: 'Confira a geração na Replicate' };
 
@@ -16,11 +17,13 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
   const [video, setVideo] = useState<File | null>(null), [image, setImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
+  const [useFaces,setUseFaces]=useState(false),[faces,setFaces]=useState<Record<string,File>>({});
   const requestKey = useRef(crypto.randomUUID());
   const inFlight = useRef(false);
   const alive = useRef(true);
   const revision = useRef(0);
   const form = useRef<HTMLFormElement>(null);
+  const requestRevision=() => {requestKey.current=crypto.randomUUID();setError('');};
   useEffect(() => { requestKey.current = crypto.randomUUID(); },[voiceSettings?.enabled,voiceSettings?.voiceId]);
   useEffect(() => {
     alive.current = true;
@@ -53,9 +56,15 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
     if (video.size > 100 * 1024 * 1024 || image.size > 10 * 1024 * 1024) {
       setError('Envie um vídeo de até 100 MB e uma imagem de até 10 MB.'); return;
     }
+    if(useFaces) {
+      if(!limits?.faceReferencesEnabled) {setError('As referências faciais aguardam ativação.');return;}
+      if(!faces.face_front||Object.keys(faces).length<2) {setError('Envie a foto frontal séria e pelo menos mais uma referência do rosto.');return;}
+      if(Object.values(faces).some(file=>file.size>10*1024*1024||!['image/jpeg','image/png'].includes(file.type))) {setError('As fotos do rosto devem ser JPG ou PNG de até 10 MB cada.');return;}
+    }
     inFlight.current = true; setBusy(true);
     try {
       const payload = new FormData(); payload.set('video', video); payload.set('image', image);
+      if(useFaces) for(const [name] of faceInputs) if(faces[name]) payload.set(name,faces[name]);
       payload.set('replaceVoice',voiceSettings?.enabled ? '1' : '0');
       if (voiceSettings?.enabled && voiceSettings.voiceId) payload.set('voiceId',voiceSettings.voiceId);
       await api('/videos', { method: 'POST', body: payload }, requestKey.current);
@@ -64,7 +73,7 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
       // if the following refresh is interrupted. Never automatically re-submit.
       requestKey.current = crypto.randomUUID();
       revision.current++;
-      setVideo(null); setImage(null); form.current?.reset();
+      setVideo(null); setImage(null);setFaces({});setUseFaces(false); form.current?.reset();
       const list = await api<VideoJob[]>('/videos');
       if (alive.current) setJobs(list);
     } catch (e) {
@@ -77,18 +86,32 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
     }
   };
   return <section className="video-panel">
-    <div className="page-heading"><h1>Criar vídeo</h1></div>
+    <div className="page-heading reference-heading"><h1>Criar vídeo</h1>
+      <button type="button" className={'button reference-toggle'+(useFaces?' is-active':'')} aria-pressed={useFaces} aria-expanded={useFaces} aria-controls="video-references" disabled={!limits?.faceReferencesEnabled||busy||pending}
+        onClick={()=>{setUseFaces(previous=>!previous);setFaces({});requestRevision();}}>
+        {useFaces?'Desativar referências':'Ativar referências'}
+      </button>
+    </div>
     <VideoVoiceControls disabled={busy || pending} onChange={setVoiceSettings} onSessionExpired={onSessionExpired} />
     <form className="video-form" ref={form} onSubmit={submit} aria-busy={busy}>
       <p className="video-help">O vídeo fornece os movimentos. A imagem define o personagem, a roupa e o cenário.</p>
       <label htmlFor="original-video">Vídeo original</label>
       <input id="original-video" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" required disabled={busy || pending}
         onChange={event => { setVideo(event.target.files?.[0] || null); requestKey.current = crypto.randomUUID(); setError(''); }} />
-      <p className="video-help">MP4 ou MOV · {limits?.minSeconds ?? 3}–{limits?.maxSeconds ?? 30} segundos · até 100 MB</p>
       <label htmlFor="reference-image">Imagem de referência</label>
       <input id="reference-image" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required disabled={busy || pending}
         onChange={event => { setImage(event.target.files?.[0] || null); requestKey.current = crypto.randomUUID(); setError(''); }} />
-      <p className="video-help">JPG ou PNG · até 10 MB. Use uma foto normal ou editada, com enquadramento parecido com o vídeo.</p>
+      <p className="video-help">Use um enquadramento parecido com o vídeo.</p>
+      {useFaces&&<fieldset className="video-face-references" id="video-references" disabled={busy||pending}>
+        <legend>Referências do rosto</legend>
+          <p className="video-help">Kling 4.0 · custo maior na Replicate.</p>
+          <p className="video-help">Use a frontal séria e outra foto da mesma pessoa.</p>
+          <div className="video-face-grid">{faceInputs.map(([name,label])=><div className="video-face-input" key={name}>
+            <label htmlFor={name}>{label}{name==='face_front'?' *':''}</label>
+            <input id={name} type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required={name==='face_front'}
+              onChange={e=>{const file=e.target.files?.[0];setFaces(previous=>{const next={...previous};if(file)next[name]=file;else delete next[name];return next;});requestRevision();}}/>
+          </div>)}</div>
+      </fieldset>}
       {loaded && !limits?.enabled && <p className="inline-error" role="status">A criação de vídeos aguarda a configuração da chave no servidor.</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
       {pollError && <p className="inline-error" role="alert">{pollError}</p>}

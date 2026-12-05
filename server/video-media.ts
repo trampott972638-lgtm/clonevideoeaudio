@@ -55,6 +55,15 @@ export async function videoHasAudio(c: Config, file: string): Promise<boolean> {
   return (await inspect(c, file, false)).hasAudio;
 }
 
+export async function validateReferenceVideo(c:Config,file:string) {
+  if((await stat(file)).size>100*1024*1024) throw new AppError(413,'O vídeo deve ter até 100 MB.');
+  const info=await inspect(c,file,false),ratio=info.width/info.height;
+  if(!Number.isFinite(info.duration)||info.duration<3||info.duration>30) throw new AppError(422,'Com fotos extras, o vídeo deve ter de 3 a 30 segundos.');
+  if(Math.min(info.width,info.height)<700||Math.max(info.width,info.height)>4553||ratio<0.4||ratio>2.5)
+    throw new AppError(422,'Para usar fotos extras no Kling 4.0, o vídeo deve ter de 700 a 4553 px por lado e proporção entre 2:5 e 5:2. Você pode desativar as fotos extras para usar o modelo normal.');
+  return info.duration as number;
+}
+
 export async function validateImage(c: Config, file: string) {
   if ((await stat(file)).size > 10 * 1024 * 1024) throw new AppError(413, 'A imagem deve ter até 10 MB.');
   const info = await inspect(c, file, true);

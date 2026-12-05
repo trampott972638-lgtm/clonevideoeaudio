@@ -28,6 +28,7 @@ import { ZapPanel } from "./zap";
 import { VideoPanel } from './video';
 import { VideoLibrary } from './video-library';
 import { PrepareEnvironment } from './prepare-environment';
+import { Brand } from './brand';
 import { AppErrorBoundary } from './app-error-boundary';
 
 type Page = "overview" | "voices" | "generate" | "zap" | "prepare" | "video" | "videos";
@@ -59,9 +60,6 @@ const date = (value: string) =>
   );
 const active = (j: Job) => ["pending", "processing"].includes(j.status);
 
-function Brand() {
-  return <div className="brand">Vox</div>;
-}
 function Player({
   src,
   download = false,

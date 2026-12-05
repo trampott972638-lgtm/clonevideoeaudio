@@ -1,6 +1,35 @@
 # Criar vídeo — Kling Motion Control
 
-O vídeo original fornece movimento e expressões; a imagem normal ou editada fornece aparência, roupa e cenário. O modelo recria o vídeo: não é uma simples colagem de rosto e não garante fidelidade perfeita, especialmente com animais, oclusões, perfis e movimentos rápidos. A imagem deve ter enquadramento semelhante ao vídeo. A edição da imagem é feita antes do envio; o painel recebe somente os dois arquivos.
+O vídeo original fornece movimento e expressões; a imagem normal ou editada fornece aparência, roupa e cenário. O modelo recria o vídeo: não é uma simples colagem de rosto e não garante fidelidade perfeita, especialmente com animais, oclusões, perfis e movimentos rápidos. A imagem deve ter enquadramento semelhante ao vídeo. A edição da imagem é feita antes do envio. O painel recebe o vídeo, a imagem principal e, opcionalmente, referências faciais separadas.
+
+## Fotos extras opcionais pela Replicate
+
+Toda geração de vídeo usa a mesma conta, chave e saldo da Replicate. Sem ativar fotos extras, o pedido usa o modelo de movimento configurado em `KLING_MODEL` e `KLING_MODE`, como antes. As fotos extras são uma opção independente que seleciona Kling 4.0 para editar o vídeo original.
+
+Configuração no Railway ou no ambiente do servidor:
+
+```env
+REPLICATE_API_TOKEN=sua_chave_da_replicate
+KLING_MODEL=kwaivgi/kling-v3-motion-control
+KLING_MODE=std
+KLING_REFERENCE_MODEL=kwaivgi/kling-v4.0
+```
+
+A variável nova pode ficar ausente ou vazia: nesse caso, o bloco de fotos extras permanece indisponível e o caminho normal continua funcionando. Configurá-la não ativa o modelo caro automaticamente; o usuário precisa clicar em **Ativar referências**, no topo de Criar vídeo, e enviar as fotos extras. Os campos ficam ocultos quando desativados. Ao ativar, a tela informa o custo maior do Kling 4.0; a cobrança considera vídeo de entrada e saída. O modelo, o modo e o prompt são salvos no pedido: alterações posteriores das variáveis não mudam uma geração já enviada.
+
+O bloco recebe frontal séria, frontal sorrindo, lado esquerdo e lado direito. Ao usá-lo, a frontal séria e pelo menos uma adicional são necessárias; o máximo é quatro fotos, JPG/PNG até 10 MB cada. A imagem principal do personagem no cenário permanece separada. O modelo 4.0 recebe `base_video` e `reference_images` em ordem fixa: imagem principal primeiro, seguida das fotos faciais. Não se envia `duration`, pois o modo de edição mantém a duração do vídeo-base. `std` corresponde a 720p e `pro` a 1080p, enviados em `resolution`.
+
+A integração conserva o limite local de 100 MB. Com fotos extras, o vídeo precisa ter 3–30 segundos, lados de 700–4553 px e proporção entre 2:5 e 5:2; os limites são validados por FFprobe antes da geração. Sem fotos extras, continuam os limites anteriores do Motion Control, inclusive vídeos menores. Um vídeo incompatível com o 4.0 é recusado antes do envio pago; nunca é convertido automaticamente para outro modelo ou serviço.
+
+O prompt interno em `server/video-reference.ts` separa funções: o vídeo-base define movimentos, câmera, cronologia e cenário; a imagem preparada fornece o alvo visual; as fotos extras fornecem identidade facial. Solicita preservar os traços, expressão, oclusões, luz e textura, com a menor edição necessária. A fidelidade visual ainda depende do modelo e deve ser avaliada em uma geração real.
+
+O worker usa somente uploads, previsões, consultas e downloads da Replicate. A mesma chave de pedido, inclusive as fotos e suas posições, não cria nova cobrança em um reenvio. Falhas depois da criação retomam a previsão existente. Uma resposta de envio incerta nunca é reenviada automaticamente. O áudio original é restaurado localmente para edições 4.0 com duração compatível; a troca de voz opcional continua usando a mesma conversão existente. A montagem copia os pacotes de vídeo e não altera os frames. Resultados menores continuam disponíveis com aviso, conforme a política de entrega abaixo.
+
+A migração 26 remove os campos específicos da integração anterior. Vídeos já salvos e as chaves de idempotência são preservados. Pedidos pendentes daquele serviço são marcados para conferência, sem reinterpretar seus IDs como previsões da Replicate e sem disparar nova geração. Os arquivos de entrada de pedidos encerrados são limpos pelo worker; a exclusão de vídeos e de contas usa somente os arquivos locais. Não existe mais rota pública assinada de entrada nem adaptador para uma segunda API de vídeo.
+
+Testes: `npm test`, `npm run test:video:faces:ui` e `npm run test:video:ui`. Os serviços pagos são simulados. Os testes verificam ambos os modelos, payloads, validação, custos opcionais visíveis, autorização, idempotência, reinícios, áudio, download/exclusão e transição do banco.
+
+Documentação: https://replicate.com/kwaivgi/kling-v4.0/readme · https://replicate.com/kwaivgi/kling-v3-motion-control
 
 ## Preparar ambiente
 
@@ -8,9 +37,11 @@ Menu independente, acima de Criar vídeo. Recebe uma foto de rosto nítido e um 
 
 Usa a variável existente `OPENROUTER_API_KEY`, com saldo e acesso ao modelo `openai/gpt-image-2.6-sunburst`. O modelo de imagem é fixado separadamente de `OPENROUTER_MODEL`. Não é necessária uma chave direta da OpenAI. Reinicie o servidor após configurar a chave; a migração aditiva 22 cria a fila própria de imagens.
 
-A integração usa `POST https://openrouter.ai/api/v1/images`, duas `input_references` identificadas no prompt (cenário primeiro, identidade depois), `quality=high`, uma imagem por chamada e retorno base64 PNG. O tamanho acompanha a proporção do print, com lado maior de 2048 px e arredondamento para múltiplos de 16. A validação final exige uma imagem compatível com Criar vídeo.
+O botão **Ativar referências** no topo revela um seletor múltiplo de até 10 fotos extras da mesma pessoa. É possível adicionar em etapas e remover fotos individualmente; desativar limpa todas as referências e volta ao formulário original com dois campos. O limite é validado na interface e no servidor, sem alterar os limites do Criar vídeo. Os avisos permanentes de formato, tamanho e quantidade foram removidos dos campos; arquivos incompatíveis recebem uma mensagem somente ao serem selecionados ou enviados. A migração aditiva 27 salva as referências em `environment_jobs.reference_paths`, com lista vazia nos pedidos existentes.
 
-O prompt fica exclusivamente no servidor em `server/environment-image.ts`. Define explicitamente a identidade facial a preservar, a região mínima de edição, os elementos fixos do cenário e a integração de luz, textura, foco e oclusões. Mantém corpo, roupa, pose, expressão e cabelo do cenário; não transfere o fundo da foto do rosto. A edição generativa não garante identidade perfeita nem preservação de todos os pixels: confira o resultado antes de gerar o vídeo.
+A integração usa `POST https://openrouter.ai/api/v1/images`, de duas a doze `input_references` identificadas no prompt (cenário primeiro, identidade principal depois, seguido das fotos extras em ordem), `quality=high`, uma imagem por chamada e retorno base64 PNG. O tamanho acompanha a proporção do print, com lado maior de 2048 px e arredondamento para múltiplos de 16. A validação final exige uma imagem compatível com Criar vídeo.
+
+O prompt fica exclusivamente no servidor em `server/environment-image.ts`. Define explicitamente a identidade facial a preservar, a região mínima de edição, os elementos fixos do cenário e a integração de luz, textura, foco e oclusões. Mantém corpo, roupa, pose, expressão e cabelo do cenário; não transfere o fundo da foto do rosto. Quando há fotos extras, o prompt define uma hierarquia: cenário para pose/expressão/luz, retrato principal para identidade e vistas adicionais para resolver anatomia e perfis. Trata sorriso como evidência da mesma anatomia, sem copiar a expressão; orienta ignorar detalhes conflitantes de fotos ruins ou de outra identidade, considerar distorção e selfies espelhadas, evitar votação por fotos repetidas e preservar assimetria e textura natural. Não importa fundo, roupa ou iluminação dos retratos e inclui uma conferência final das proporções e da integração local. Sem extras, mantém o prompt e o envio originais. A edição generativa não garante identidade perfeita nem preservação de todos os pixels: confira o resultado antes de gerar o vídeo.
 
 Os resultados ficam no volume persistente e reaparecem ao voltar ao menu. Listagem, imagem e download exigem a conta proprietária; uploads usam autenticação e CSRF existentes. A fila limita um pedido ativo por usuário e dez no total. A mesma chave de solicitação não gera outro pedido. Não há repetição automática de chamadas pagas. Uma resposta incerta ou um reinício durante a chamada exige conferir o histórico da OpenRouter; checkpoints locais válidos são recuperados. Fotos de entrada são removidas ao finalizar; a exclusão administrativa da conta remove os arquivos desse fluxo e aguarda gerações ativas.
 
@@ -38,15 +69,17 @@ Modelos suportados: `kwaivgi/kling-v3-motion-control` e `kwaivgi/kling-v2.6-moti
 
 ## Operação
 
-### Preservação da duração
+### Entrega do resultado e duração
 
-Antes de publicar um resultado, o worker compara a duração da faixa de imagem com a duração original salva no pedido, antes e depois de aplicar a voz. Não usa a duração do áudio ou do contêiner para esconder uma faixa de vídeo menor. A tolerância cobre apenas arredondamento de uma borda de frame/escala temporal (normalmente 50 ms, no máximo 120 ms), sem tolerância percentual que permita perder segundos.
+O worker mede a duração da faixa de imagem e compara com a duração original salva no pedido. Diferenças acima de 120 ms geram um aviso com as duas durações em Criar vídeo e na biblioteca. A duração do áudio ou do contêiner não mascara uma faixa de vídeo menor.
 
-Se, por exemplo, o original tiver 16 s e o Kling devolver 13 s, o pedido termina com erro explicando as duas durações. O arquivo incompleto não recebe estado concluído, não entra na biblioteca e não é reenviado automaticamente para uma nova cobrança. O mux da voz usa a duração da faixa de imagem validada e copia os pacotes de vídeo sem alterar o ritmo.
+Se, por exemplo, o original tiver 16 s e o Kling devolver 13 s, o vídeo recebido é salvo, concluído e disponibilizado para assistir, baixar e apagar, acompanhado do aviso. Não há nova geração automática. O sistema não estica, repete nem inventa os frames ausentes. A troca de voz é pulada quando a duração difere: não se presume qual trecho foi extraído pelo modelo, portanto o áudio recebido do Kling é mantido. Falhas locais ao aplicar uma voz também entregam o vídeo recebido com aviso, em vez de descartar a geração paga.
 
 Isso detecta geração truncada, mas não recupera movimentos que o modelo deixou de gerar. O Kling Motion Control pode extrair somente parte das ações mesmo em vídeos dentro do limite. Continuam valendo os limites do provedor: 3–30 s em orientação vídeo e 3–10 s em orientação imagem. Não há suporte a duração arbitrária nem divisão automática em várias gerações nesta integração. Referência: https://kling.ai/quickstart/motion-control-user-guide
 
-Regressão: `tests/video-duration.test.ts` usa entrada real de 16 s, saída de 13 s, vídeo de 13 s com áudio de 16 s, saída maior e montagem com voz, conferindo também que nenhum frame é alterado no mux e que falhas não provocam nova chamada paga.
+Na inicialização, pedidos recusados pela política anterior de duração são retomados somente para baixar o resultado já gerado, se a URL persistida ainda funcionar. Não há reenvio ao Kling nem reconversão de voz. Outras falhas e vídeos apagados não são reabertos. A migração aditiva 24 salva o aviso e a duração de saída separadamente da original.
+
+Regressão: `tests/video-duration.test.ts` usa entrada real de 16 s, saída de 13 s, vídeo de 13 s com áudio de 16 s e montagem com voz. Confere a entrega com aviso, a recuperação do resultado antigo sem os uploads originais, a preservação dos frames e a ausência de nova chamada paga.
 
 ### Vídeos salvos
 

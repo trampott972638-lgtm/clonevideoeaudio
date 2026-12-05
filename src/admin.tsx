@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
+import { Brand } from './brand';
 
 type User = {
   id: string;
@@ -60,7 +61,7 @@ export function AdminPanel({
   return (
     <div className="app-shell admin-shell">
       <aside className="sidebar">
-        <div className="brand">Vox</div>
+        <Brand />
         <nav>
           <span className="nav-item active">Acessos</span>
         </nav>

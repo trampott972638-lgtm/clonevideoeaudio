@@ -251,6 +251,8 @@ test('video: real multipart validation, durable Kling workflow, authorization an
     let count = 0;
     const remote = new Kling('secret',async () => { count++; return new Response(null,{status:302,headers:{location:'http://127.0.0.1/private'}}); });
     await assert.rejects(remote.download('https://replicate.delivery/a',path.join(root,'blocked.part'))); assert.equal(count,1);
+    const expired=new Kling('secret',async () => new Response(null,{status:410}));
+    await assert.rejects(expired.download('https://replicate.delivery/expired',path.join(root,'expired.part')),error => error instanceof AppError && error.status===422 && /não está mais disponível/.test(error.message));
   });
   await t.test('HTTP provider errors redact credentials; lost paid response is explicitly uncertain', async () => {
     const input = {model:c.KLING_MODEL,mode:'pro',orientation:'video',prompt:'',image:'https://example.com/image.png',video:'https://example.com/video.mp4'};

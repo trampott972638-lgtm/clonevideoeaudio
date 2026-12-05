@@ -35,6 +35,9 @@ async function fixture(processing = false) {
     await db.query('INSERT INTO zap_previews(id,owner_id,voice_id,audio_path,audio_data) VALUES($1,$2,$3,$4,$5)', [randomUUID(), owner, 'premade', zapFile, Buffer.from('private demo')]);
     await db.query('INSERT INTO zap_preferences(owner_id,voice_id) VALUES($1,$2)', [owner, 'premade']);
     await db.query('INSERT INTO zap_auth(owner_id,key,value) VALUES($1,$2,$3)', [owner, 'creds', '{}']);
+    const reference=`uploads/environment-reference-${owner}.png`;
+    await writeFile(path.join(root,reference),username);
+    await db.query("INSERT INTO environment_jobs(id,owner_id,request_key,fingerprint,model,scene_path,face_path,reference_paths,status) VALUES($1,$2,$3,'environment','image-model',$4,$4,$5,'pending')",[randomUUID(),owner,randomUUID(),upload,JSON.stringify([reference])]);
     records[owner] = { voice, job, pending, contact, sample, output, upload, zapFile };
   }
   let providerFailure = false;
@@ -76,6 +79,8 @@ test('admin deletion removes all account data, remote clones and files without a
     assert.equal((await f.db.query('SELECT id FROM voice_samples WHERE voice_id=$1', [f.records[f.a].voice])).rows.length, 0);
     for (const file of [f.records[f.a].sample, f.records[f.a].output, f.records[f.a].upload, `zap/${f.a}`, `outputs/${f.records[f.a].job}-restore-leftover.part`]) await assert.rejects(stat(path.join(f.root, file)), { code: 'ENOENT' });
     for (const file of [f.records[f.b].sample, f.records[f.b].output, f.records[f.b].upload, f.records[f.b].zapFile]) assert.equal(await readFile(path.join(f.root, file), 'utf8'), 'keep-b');
+    await assert.rejects(stat(path.join(f.root,`uploads/environment-reference-${f.a}.png`)),{code:'ENOENT'});
+    assert.equal(await readFile(path.join(f.root,`uploads/environment-reference-${f.b}.png`),'utf8'),'keep-b');
     const listed = await (await f.request(f.admin, '/admin/users')).json();
     assert.deepEqual(listed.users.map((u: { id: string }) => u.id), [f.b]); assert.equal(listed.legacy.voices, 0);
     const recreated = await f.request(f.admin, '/admin/users', 'POST', { name: 'Novo acesso', username: 'delete-a', password: 'new-password' });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, stat, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -12,7 +12,7 @@ import { prepareStorage, dataPath } from '../server/audio.js';
 import { createApp } from '../server/app.js';
 import { ElevenLabs } from '../server/elevenlabs.js';
 import { newSession, cookieName } from '../server/auth.js';
-import { EnvironmentImage, ENVIRONMENT_MODEL, sceneOutputSize } from '../server/environment-image.js';
+import { EnvironmentImage, ENVIRONMENT_MODEL, sceneOutputSize, ENVIRONMENT_PROMPT } from '../server/environment-image.js';
 import { environmentTick, recoverEnvironmentJobs } from '../server/environment-worker.js';
 import { AppError } from '../server/errors.js';
 
@@ -101,6 +101,53 @@ test('environment: provider contract, independent uploads, ownership, durable re
       await db.query("UPDATE environment_jobs SET status='processing' WHERE id=$1",[id]);
       await recoverEnvironmentJobs(db,c);assert.equal((await row()).status,'completed');
       assert.equal((await request(`/${id}/image`)).status,200);
+    });
+    const referenceForm=(count:number,invalid=false)=>{
+      const body=form();
+      for(let i=0;i<count;i++) body.append('references',new Blob([new Uint8Array(invalid&&i===0?Buffer.from('fake'):i%2?facePng:png)],{type:'image/png'}),'reference-'+i+'.png');
+      return body;
+    };
+    await t.test('one or ten extra portraits retain distinct scene/identity roles; no extras preserve the original prompt',async()=>{
+      const refs=Array.from({length:10},(_,i)=>'identity-'+i);let calls=0,expected=refs;
+      const provider=new EnvironmentImage('secret',async(_url,init)=>{
+        calls++;const body=JSON.parse(init!.body as string);
+        assert.deepEqual(body.input_references.map((v:any)=>v.image_url.url),['scene','face',...expected]);
+        if(expected.length===10) assert.match(body.prompt,/REFERENCES 3 through 12/);
+        else {assert.match(body.prompt,/REFERENCE 3 is an additional/);assert.doesNotMatch(body.prompt,/REFERENCES 3 through 12/);}
+        assert.match(body.prompt,/IDENTITY-ONLY/);assert.match(body.prompt,/SCENE LOCK/);
+        assert.equal(body.n,1);assert.equal(body.quality,'high');return Response.json({data:[{b64_json:png.toString('base64')}]});
+      });
+      assert.deepEqual(await provider.generate('scene','face',ENVIRONMENT_MODEL,undefined,refs),png);
+      expected=refs.slice(0,1);assert.deepEqual(await provider.generate('scene','face',ENVIRONMENT_MODEL,undefined,expected),png);
+      await assert.rejects(provider.generate('scene','face',ENVIRONMENT_MODEL,undefined,[...refs,'extra']),/até 10/);assert.equal(calls,2);
+      const basic=new EnvironmentImage('secret',async(_url,init)=>{assert.equal(JSON.parse(init!.body as string).prompt,ENVIRONMENT_PROMPT);return Response.json({data:[{b64_json:png.toString('base64')}]});});
+      await basic.generate('scene','face',ENVIRONMENT_MODEL);
+    });
+    await t.test('validate extra files and enforce ten before billing; persist and fingerprint every extra, then clean them on success',async()=>{
+      assert.equal((await request('',{method:'POST',body:referenceForm(11)},0,randomUUID())).status,413);
+      assert.equal((await request('',{method:'POST',body:referenceForm(1,true)},0,randomUUID())).status,422);
+      assert.deepEqual(await readdir(dataPath(c,'uploads')),[]);
+      const key=randomUUID(),accepted=await request('',{method:'POST',body:referenceForm(10)},0,key);
+      assert.equal(accepted.status,202,await accepted.clone().text());id=(await accepted.json()).id;
+      const before=await row();assert.equal(before.reference_paths.length,10);
+      assert.equal((await (await request('',{method:'POST',body:referenceForm(10)},0,key)).json()).id,id);
+      assert.equal((await request('',{method:'POST',body:form()},0,key)).status,409);
+      let calls=0;
+      await environmentTick(db,c,{generate:async(scene,face,model,size,references)=>{
+        calls++;assert.equal(model,ENVIRONMENT_MODEL);assert.equal(size,'2048x1152');assert.ok(scene.endsWith(png.toString('base64')));assert.ok(face.endsWith(facePng.toString('base64')));
+        assert.deepEqual(references,Array.from({length:10},(_,i)=>'data:image/png;base64,'+(i%2?facePng:png).toString('base64')));return png;
+      }});
+      assert.equal(calls,1);assert.equal((await row()).status,'completed');assert.deepEqual(await readdir(dataPath(c,'uploads')),[]);
+      assert.equal((await request(`/${id}/image`,{},1)).status,404);
+    });
+    await t.test('uncertain generation and restart clean optional reference files without resubmitting',async()=>{
+      id=(await (await request('',{method:'POST',body:referenceForm(2)},0,randomUUID())).json()).id;
+      let calls=0;const provider={generate:async()=>{calls++;throw new AppError(503,'Uncertain response',true);}};
+      await environmentTick(db,c,provider);await recoverEnvironmentJobs(db,c);await environmentTick(db,c,provider);
+      assert.equal(calls,1);assert.equal((await row()).status,'uncertain');assert.deepEqual(await readdir(dataPath(c,'uploads')),[]);
+      id=(await (await request('',{method:'POST',body:referenceForm(3)},0,randomUUID())).json()).id;
+      await db.query("UPDATE environment_jobs SET status='processing' WHERE id=$1",[id]);
+      await recoverEnvironmentJobs(db,c);assert.equal((await row()).status,'uncertain');assert.deepEqual(await readdir(dataPath(c,'uploads')),[]);
     });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));await engine.close();await rm(root,{recursive:true,force:true});

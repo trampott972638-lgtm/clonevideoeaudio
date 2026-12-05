@@ -45,11 +45,12 @@ export class UserDeletion {
         this.db.query('SELECT id,audio_path FROM zap_previews WHERE owner_id=$1', [owner]),
       ]);
       const files = new Set<string>();
-      for (const image of (await this.db.query('SELECT scene_path,face_path,output_path,id FROM environment_jobs WHERE owner_id=$1',[owner])).rows) {
-        for (const file of [image.scene_path,image.face_path,image.output_path,`outputs/environment-${image.id}.png.part`,`outputs/environment-${image.id}.png`]) if (file) files.add(file);
+      for (const image of (await this.db.query('SELECT scene_path,face_path,output_path,id,reference_paths FROM environment_jobs WHERE owner_id=$1',[owner])).rows) {
+        for (const file of [image.scene_path,image.face_path,...(image.reference_paths||[]),image.output_path,`outputs/environment-${image.id}.png.part`,`outputs/environment-${image.id}.png`]) if (file) files.add(file);
       }
       const add = (value: unknown) => { if (typeof value === 'string' && value) files.add(value); };
-      for (const video of (await this.db.query('SELECT id,video_path,image_path,output_path FROM video_jobs WHERE owner_id=$1', [owner])).rows) {
+      for (const video of (await this.db.query('SELECT id,video_path,image_path,output_path,face_paths FROM video_jobs WHERE owner_id=$1', [owner])).rows) {
+        for(const file of video.face_paths||[]) add(file);
         add(video.video_path); add(video.image_path); add(video.output_path);
         add(`outputs/video-${video.id}.mp4`); add(`outputs/video-${video.id}.mp4.part`);
         for (const file of videoVoiceFiles(video.id)) add(file);

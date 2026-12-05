@@ -10,11 +10,13 @@ import type { Config } from './config.js';
 import { dataPath } from './audio.js';
 import { uploadStorage } from './upload.js';
 import { AppError } from './errors.js';
-import { validateVideo, validateImage, videoHasAudio } from './video-media.js';
+import { validateVideo, validateReferenceVideo, validateImage, videoHasAudio } from './video-media.js';
 import type { Zap } from './zap.js';
 import { videoVoiceFiles } from './video-voice.js';
+import { referenceVideoPrompt } from './video-reference.js';
 
-const fields = 'id,status,error,warning,duration_seconds,output_duration_seconds,created_at,finished_at,replace_voice,voice_status,voice_name,output_path IS NOT NULL AS has_video';
+const fields = 'id,status,error,warning,duration_seconds,output_duration_seconds,created_at,finished_at,replace_voice,voice_status,voice_name,model,output_path IS NOT NULL AS has_video';
+export const faceFields=['face_front','face_smile','face_left','face_right'] as const;
 const voiceId = z.string().regex(/^[\w-]+$/).max(200);
 async function digest(file: string) {
   const hash = createHash('sha256');
@@ -25,16 +27,16 @@ async function digest(file: string) {
 export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
   const router = Router();
   // Independent limits: existing voice-upload settings remain untouched.
-  const upload = multer({ storage: uploadStorage({ ...c, MAX_TOTAL_MB: 110 }),
-    limits: { fileSize: 100 * 1024 * 1024, files: 2, fields: 2, fieldSize: 256, parts: 4 },
+  const upload = multer({ storage: uploadStorage({ ...c, MAX_TOTAL_MB: 150 }),
+    limits: { fileSize: 100 * 1024 * 1024, files: 6, fields: 2, fieldSize: 256, parts: 8 },
     fileFilter(_req, file, cb) {
-      const allowed = file.fieldname === 'video' ? ['video/mp4','video/quicktime'] : file.fieldname === 'image' ? ['image/jpeg','image/png'] : [];
+      const allowed = file.fieldname === 'video' ? ['video/mp4','video/quicktime'] : file.fieldname === 'image' || faceFields.includes(file.fieldname as typeof faceFields[number]) ? ['image/jpeg','image/png'] : [];
       if (!allowed.includes(file.mimetype)) return cb(new AppError(422, 'Envie um vídeo MP4/MOV e uma imagem JPG/PNG.'));
       cb(null, true);
     },
-  }).fields([{ name: 'video', maxCount: 1 }, { name: 'image', maxCount: 1 }]);
+  }).fields([{ name: 'video', maxCount: 1 }, { name: 'image', maxCount: 1 },...faceFields.map(name=>({name,maxCount:1}))]);
 
-  router.get('/config', (_req, res) => res.json({ enabled: !!c.REPLICATE_API_TOKEN, maxVideoMB: 100, maxImageMB: 10, minSeconds: 3, maxSeconds: c.KLING_ORIENTATION === 'image' ? 10 : 30 }));
+  router.get('/config', (_req, res) => res.json({ enabled: !!c.REPLICATE_API_TOKEN, faceReferencesEnabled:!!c.REPLICATE_API_TOKEN&&!!c.KLING_REFERENCE_MODEL, referenceMaxSeconds:30, maxVideoMB: 100, maxImageMB: 10, minSeconds: 3, maxSeconds: c.KLING_ORIENTATION === 'image' ? 10 : 30 }));
   router.get('/library',async (req,res) => {
     const before = req.query.before === undefined ? null : z.uuid().parse(req.query.before);
     const owner = res.locals.userId;
@@ -78,7 +80,7 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
       z.uuid().parse(req.get('idempotency-key'));
       await mkdir(dataPath(c, 'uploads'), { recursive: true });
       upload(req, res, error => {
-        if (error) return next(error instanceof multer.MulterError ? new AppError(413, 'Envie somente um vídeo (até 100 MB) e uma imagem (até 10 MB).') : error);
+        if (error) return next(error instanceof multer.MulterError ? new AppError(413, 'Envie um vídeo de até 100 MB, uma imagem e até quatro fotos faciais de até 10 MB cada.') : error);
         void enqueue(req, res).catch(next);
       });
     } catch (error) { next(error); }
@@ -90,12 +92,19 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
     let keep = false;
     try {
       if (!video || !image) throw new AppError(422, 'Selecione o vídeo original e a imagem de referência.');
-      const duration = await validateVideo(c, video.path);
-      await validateImage(c, image.path);
+      const faces=faceFields.filter(name=>files?.[name]?.length).map(name=>files[name][0]);
+      if(faces.length) {
+        if(!c.KLING_REFERENCE_MODEL) throw new AppError(503,'As fotos extras aguardam a configuração de KLING_REFERENCE_MODEL no servidor.');
+        if(!files.face_front?.[0]||faces.length<2) throw new AppError(422,'Envie a foto frontal séria e pelo menos mais uma referência do rosto.');
+        for(const face of faces) await validateImage(c,face.path);
+      }
+      const duration=faces.length?await validateReferenceVideo(c,video.path):await validateVideo(c,video.path);
+      await validateImage(c,image.path);
       const options = z.object({replaceVoice:z.enum(['0','1']).default('0'),voiceId:voiceId.optional()}).strict().parse(req.body || {});
       const replaceVoice = options.replaceVoice === '1';
       const hasAudio = replaceVoice && await videoHasAudio(c,video.path);
-      const fingerprint = (await digest(video.path)) + ':' + (await digest(image.path)) + (replaceVoice ? ':' + JSON.stringify(options) : '');
+      const fingerprint = (await digest(video.path)) + ':' + (await digest(image.path)) + (replaceVoice ? ':' + JSON.stringify(options) : '')
+        +(faces.length?':faces:'+JSON.stringify(await Promise.all(faceFields.filter(name=>files?.[name]?.length).map(async name=>[name,await digest(files[name][0].path)]))):'');
       // Check idempotency before the remote voice catalogue: a harmless retry
       // must still find its paid job if the voice was subsequently removed.
       const old = (await db.query('SELECT id,fingerprint FROM video_jobs WHERE owner_id=$1 AND request_key=$2',[res.locals.userId,req.get('idempotency-key')])).rows[0];
@@ -118,8 +127,8 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
         if (active.some(row => row.owner_id === owner)) throw new AppError(409, 'Aguarde seu vídeo em processamento terminar.');
         if (active.length >= c.MAX_VIDEO_JOBS) throw new AppError(429, 'Fila de vídeos cheia. Tente novamente em alguns minutos.');
         const jobId = randomUUID();
-        await client.query(`INSERT INTO video_jobs(id,owner_id,request_key,fingerprint,model,mode,orientation,prompt,video_path,image_path,duration_seconds,replace_voice,voice_id,voice_name,voice_status)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, [jobId, owner, req.get('idempotency-key'), fingerprint, c.KLING_MODEL, c.KLING_MODE, c.KLING_ORIENTATION, c.KLING_PROMPT, 'uploads/' + video.filename, 'uploads/' + image.filename, duration,replaceVoice,chosen?.id || null,chosen?.name || null,replaceVoice ? hasAudio ? 'pending' : 'skipped' : 'off']);
+        await client.query(`INSERT INTO video_jobs(id,owner_id,request_key,fingerprint,model,mode,orientation,prompt,video_path,image_path,duration_seconds,replace_voice,voice_id,voice_name,voice_status,face_paths)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, [jobId, owner, req.get('idempotency-key'), fingerprint, faces.length?c.KLING_REFERENCE_MODEL!:c.KLING_MODEL, c.KLING_MODE, faces.length?'video':c.KLING_ORIENTATION, faces.length?referenceVideoPrompt(faces.length):c.KLING_PROMPT, 'uploads/' + video.filename, 'uploads/' + image.filename, duration,replaceVoice,chosen?.id || null,chosen?.name || null,replaceVoice ? hasAudio ? 'pending' : 'skipped' : 'off',JSON.stringify(faces.map(face=>'uploads/'+face.filename))]);
         return { id: jobId, existing: false };
       });
       keep = !result.existing;
@@ -141,7 +150,7 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
       await client.query('UPDATE video_jobs SET deleted_at=COALESCE(deleted_at,now()) WHERE id=$1',[id]);
       return row;
     });
-    const files = new Set([job.output_path,job.video_path,job.image_path,job.voice_path,
+    const files = new Set([job.output_path,job.video_path,job.image_path,job.voice_path,...(job.face_paths||[]),
       `outputs/video-${id}.mp4.part`,...videoVoiceFiles(id)].filter(Boolean) as string[]);
     try { await Promise.all([...files].map(file => rm(dataPath(c,file),{force:true}))); }
     catch { throw new AppError(503,'Não foi possível remover o arquivo do vídeo. Tente apagar novamente.'); }

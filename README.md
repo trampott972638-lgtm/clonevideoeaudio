@@ -1,4 +1,4 @@
-# Vox · Gerador Audio
+# CHOKITO PKS · Estúdio de voz, áudio e vídeo
 
 Painel privado para clonagem instantânea de voz e geração de áudio com ElevenLabs. Interface em português, escura e responsiva. Backend Node.js/TypeScript, PostgreSQL e arquivos em volume persistente do Railway.
 

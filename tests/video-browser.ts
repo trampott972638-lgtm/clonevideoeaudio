@@ -191,6 +191,13 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.saved-video-card').length===12);
   assert.equal(await page.locator(`video[src="/api/videos/${unique.id}/video"]`).count(),0);
   assert.deepEqual(errors,[]);
+  const durationWarning='O Kling gerou 12,13 s de um original de 16,03 s. Este é o resultado recebido, disponível para assistir e baixar.';
+  await db.query('UPDATE video_jobs SET warning=$2,output_duration_seconds=12.13 WHERE id=$1',[newest.id,durationWarning]);
+  await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
+  await page.getByText(durationWarning,{exact:true}).waitFor();
+  await page.getByRole('link',{name:'Baixar vídeo',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Vídeos',exact:true}).click();
+  await page.getByText(durationWarning,{exact:true}).waitFor();
   console.log('PASS: delete confirmation/cancel, file removal, no polling resurrection and persistence after reload.');
   console.log('PASS: renamed voice menu/button; saved video library auto-updates, survives reload, plays/downloads on desktop/mobile; shared voice picker, saved settings, exactly two paid simulations.');
 } finally {

@@ -14,7 +14,7 @@ import { muxVideoVoice } from '../server/video-voice.js';
 import { recoverVideoJobs, videoTick } from '../server/video-worker.js';
 import type { VideoProvider } from '../server/kling.js';
 
-test('video duration: a 16-second input must never be delivered as a 12/13-second video',async t => {
+test('video duration: deliver the paid output with an honest duration warning, never generate again',async t => {
   const root=await mkdtemp(path.join(tmpdir(),'vox-video-duration-'));
   const c=parseConfig({DATABASE_URL:'test',APP_ORIGIN:'http://localhost',ADMIN_PASSWORD:'test',ELEVENLABS_API_KEY:'fake',REPLICATE_API_TOKEN:'fake',DATA_DIR:root});
   const {db,engine}=await testDb();await prepareStorage(c);
@@ -46,15 +46,30 @@ test('video duration: a 16-second input must never be delivered as a 12/13-secon
       await assert.rejects(validateResult(c,long,16),/17,00 s.*16,00 s/);
       assert.equal(await validateResult(c,original,16),16);
     });
-    await t.test('short outputs fail before publication with or without voice conversion, never paid twice',async () => {
+    await t.test('short outputs are saved with a warning, with or without voice conversion, never paid twice',async () => {
       for (const replaceVoice of [false,true]) {
         const id=await makeJob(replaceVoice);let creates=0,downloads=0;
         const provider:VideoProvider={upload:async () => 'https://api.replicate.com/v1/files/test',create:async () => {creates++;return {id:'remote-'+id,status:'starting'};},get:async () => ({id:'remote-'+id,status:'succeeded',output:'https://replicate.delivery/short.mp4'}),download:async (_url,file) => {downloads++;await writeFile(file,await readFile(masked));}};
         await videoTick(db,c,provider);
-        const job=await row(id);assert.equal(job.status,'failed');assert.equal(job.output_path,null);assert.match(job.error,/13,00 s.*16,00 s/);
+        const job=await row(id);assert.equal(job.status,'completed');assert.ok(job.output_path);assert.equal(job.error,null);assert.match(job.warning,/13,00 s.*16,00 s/);
+        assert.equal(job.output_duration_seconds,13);
+        assert.deepEqual(await readFile(dataPath(c,job.output_path)),await readFile(masked),'deliver the actual provider result without retiming, cropping or a guessed voice offset');
+        if (replaceVoice) {assert.equal(job.voice_status,'skipped');assert.match(job.warning,/troca de voz não foi aplicada/);}
         await recoverVideoJobs(db,c);await videoTick(db,c,provider);
         assert.equal(creates,1);assert.equal(downloads,1);
       }
+    });
+    await t.test('restart recovers only the previously paid duration rejection, even after original inputs/voice were cleaned',async () => {
+      const id=await makeJob(true),old=await row(id);
+      for (const file of [old.video_path,old.image_path,old.voice_path]) await rm(dataPath(c,file),{force:true});
+      await db.query("UPDATE video_jobs SET status='failed',remote_id='already-paid',remote_output='https://replicate.delivery/already-paid.mp4',error='O Kling retornou 13,00 s, mas o vídeo original tem 16,00 s.' WHERE id=$1",[id]);
+      await recoverVideoJobs(db,c);assert.equal((await row(id)).status,'downloading');
+      let creates=0,downloads=0;
+      const provider:VideoProvider={upload:async () => {throw new Error('Must not re-upload');},create:async () => {creates++;throw new Error('Must not create another paid prediction');},get:async () => {throw new Error('Existing output URL must be reused');},download:async (_url,file) => {downloads++;await writeFile(file,await readFile(short));}};
+      await videoTick(db,c,provider);
+      const saved=await row(id);assert.equal(saved.status,'completed');assert.match(saved.warning,/13,00 s.*16,00 s/);assert.equal(saved.voice_status,'skipped');
+      assert.deepEqual(await readFile(dataPath(c,saved.output_path)),await readFile(short));assert.equal(creates,0);assert.equal(downloads,1);
+      await recoverVideoJobs(db,c);await videoTick(db,c,provider);assert.equal(downloads,1);
     });
     await t.test('full 16-second results are unchanged; adding a voice preserves every video frame',async () => {
       for (const replaceVoice of [false,true]) {
@@ -62,6 +77,7 @@ test('video duration: a 16-second input must never be delivered as a 12/13-secon
         const provider:VideoProvider={upload:async () => 'https://api.replicate.com/v1/files/test',create:async () => ({id:'remote-'+id,status:'starting'}),get:async () => ({id:'remote-'+id,status:'succeeded',output:'https://replicate.delivery/full.mp4'}),download:async (_url,file) => writeFile(file,await readFile(original))};
         await videoTick(db,c,provider);
         const job=await row(id);assert.equal(job.status,'completed',job.error);const file=dataPath(c,job.output_path);
+        assert.equal(job.warning,null);
         assert.equal(await validateResult(c,file,16),16);
         if (!replaceVoice) assert.deepEqual(await readFile(file),await readFile(original));
         else {

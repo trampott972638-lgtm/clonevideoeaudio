@@ -8,6 +8,7 @@ const labels: Record<string,string> = {pending:'Na fila',processing:'Preparando 
 
 export function PrepareEnvironment({onSessionExpired}: {onSessionExpired:() => void}) {
   const [face,setFace] = useState<File|null>(null),[scene,setScene] = useState<File|null>(null);
+  const [useReferences,setUseReferences]=useState(false),[references,setReferences]=useState<File[]>([]);
   const [enabled,setEnabled] = useState(false),[loaded,setLoaded] = useState(false),[busy,setBusy] = useState(false);
   const [error,setError] = useState(''),[pollError,setPollError] = useState('');
   const [jobs,setJobs] = useState<PreparedImage[]>([]);
@@ -35,16 +36,17 @@ export function PrepareEnvironment({onSessionExpired}: {onSessionExpired:() => v
   const submit=async (event:React.FormEvent) => {
     event.preventDefault();
     if (!face || !scene || sending.current || pending) return;
-    if ([face,scene].some(file => !['image/jpeg','image/png'].includes(file.type) || file.size>10*1024*1024)) {
-      setError('Envie duas imagens JPG ou PNG de até 10 MB cada.');return;
+    if ([face,scene,...(useReferences?references:[])].some(file => !['image/jpeg','image/png'].includes(file.type) || file.size>10*1024*1024)) {
+      setError('Use imagens JPG ou PNG de até 10 MB cada.');return;
     }
     sending.current=true;setBusy(true);setError('');
     const data=new FormData();data.set('face',face);data.set('scene',scene);
+    if(useReferences) for(const file of references) data.append('references',file);
     try {
       const result=await api<{id:string}>('/environments',{method:'POST',body:data},key.current);
       if (!alive.current) return;
       setJobs(old => old.some(job => job.id===result.id) ? old : [{id:result.id,status:'pending',error:null,has_image:false},...old]);
-      key.current=crypto.randomUUID();setFace(null);setScene(null);form.current?.reset();
+      key.current=crypto.randomUUID();setFace(null);setScene(null);setReferences([]);setUseReferences(false);form.current?.reset();
     } catch(e) {
       if (!alive.current) return;
       if (e instanceof ApiError && [401,403].includes(e.status)) expire.current();
@@ -52,7 +54,12 @@ export function PrepareEnvironment({onSessionExpired}: {onSessionExpired:() => v
     } finally {sending.current=false;if (alive.current) setBusy(false);}
   };
   return <section className="video-panel environment-panel">
-    <div className="page-heading"><h1>Preparar ambiente</h1></div>
+    <div className="page-heading reference-heading"><h1>Preparar ambiente</h1>
+      <button type="button" className={'button reference-toggle'+(useReferences?' is-active':'')} aria-pressed={useReferences} aria-expanded={useReferences} aria-controls="environment-references" disabled={busy||pending}
+        onClick={()=>{setUseReferences(previous=>!previous);setReferences([]);key.current=crypto.randomUUID();setError('');}}>
+        {useReferences?'Desativar referências':'Ativar referências'}
+      </button>
+    </div>
     <form className="video-form" onSubmit={submit} ref={form} aria-busy={busy}>
       <p className="video-help">Coloque o rosto no cenário do seu vídeo. Depois, baixe a imagem para usar em Criar vídeo.</p>
       <label htmlFor="environment-face">Foto do rosto</label>
@@ -62,7 +69,23 @@ export function PrepareEnvironment({onSessionExpired}: {onSessionExpired:() => v
       <label htmlFor="environment-scene">Print do cenário</label>
       <input id="environment-scene" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required disabled={busy||pending}
         onChange={e => {setScene(e.target.files?.[0]||null);key.current=crypto.randomUUID();setError('');}} />
-      <p className="video-help">Um print do vídeo original com uma pessoa em destaque e o rosto visível. JPG ou PNG, até 10 MB cada.</p>
+      <p className="video-help">Uma pessoa em destaque, com o rosto visível.</p>
+      {useReferences&&<fieldset className="video-face-references" id="environment-references" disabled={busy||pending}>
+        <legend>Referências do rosto</legend>
+        <p className="video-help">Outros ângulos e expressões da mesma pessoa.</p>
+        <label htmlFor="environment-references-upload">Adicionar fotos de referência</label>
+        <input id="environment-references-upload" type="file" multiple accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+          onChange={e=>{
+            const selected=Array.from(e.target.files||[]);e.target.value='';
+            if(references.length+selected.length>10) {setError('Você pode adicionar até 10 fotos de referência.');return;}
+            if(selected.some(file=>!['image/jpeg','image/png'].includes(file.type)||file.size>10*1024*1024)) {setError('Use imagens JPG ou PNG de até 10 MB cada.');return;}
+            setReferences(previous=>[...previous,...selected]);key.current=crypto.randomUUID();setError('');
+          }}/>
+        {references.length>0&&<ul className="reference-photo-list">{references.map((file,index)=><li key={index}>
+          <span title={file.name}>{file.name}</span>
+          <button type="button" className="reference-remove" aria-label={`Remover referência ${index+1}`} onClick={()=>{setReferences(previous=>previous.filter((_,i)=>i!==index));key.current=crypto.randomUUID();setError('');}}>Remover</button>
+        </li>)}</ul>}
+      </fieldset>}
       {loaded&&!enabled&&<p className="inline-error" role="status">A preparação aguarda a configuração no servidor.</p>}
       {error&&<p className="inline-error" role="alert">{error}</p>}
       {pollError&&<p className="inline-error" role="alert">{pollError}</p>}

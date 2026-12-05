@@ -6,7 +6,8 @@ import { dataPath } from './audio.js';
 import { AppError } from './errors.js';
 import { Kling, outputUrl, type VideoProvider } from './kling.js';
 import { validateImage, validateResult } from './video-media.js';
-import { extractVideoVoice, validateConvertedVoice, recoverConvertedVoice, muxVideoVoice, videoVoiceFiles, cleanupVideoVoice } from './video-voice.js';
+import { extractVideoVoice, validateConvertedVoice, recoverConvertedVoice, muxVideoVoice, muxOriginalVideoAudio, videoVoiceFiles, cleanupVideoVoice } from './video-voice.js';
+import { REFERENCE_VIDEO_MODEL } from './video-reference.js';
 
 export type VideoVoiceServices = {
   allowed(owner: string, voice: string): Promise<void>;
@@ -25,6 +26,10 @@ export async function recoverVideoJobs(db: Db, c?: Config) {
   await db.query("UPDATE video_jobs SET status='pending' WHERE status='preparing'");
   await db.query("UPDATE video_jobs SET status='uncertain',error='Envio interrompido. Confira a geração na Replicate antes de criar outro vídeo.',finished_at=now() WHERE status='submitting' AND remote_id IS NULL");
   await db.query("UPDATE video_jobs SET status='processing' WHERE status='submitting' AND remote_id IS NOT NULL");
+  if(c) for(const job of (await db.query("SELECT id,video_path,image_path,face_paths FROM video_jobs WHERE status IN ('completed','failed','uncertain') AND jsonb_array_length(face_paths)>0")).rows) {
+    await cleanupInputs(c,job);
+    await db.query("UPDATE video_jobs SET face_paths='[]'::jsonb WHERE id=$1",[job.id]);
+  }
 }
 
 export async function videoTick(db: Db, c: Config, provider: VideoProvider, voices?: VideoVoiceServices) {
@@ -60,10 +65,15 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
         const imageType = await validateImage(c, dataPath(c, job.image_path));
         const image = await provider.upload(dataPath(c, job.image_path), 'reference.' + imageType.extension, imageType.mime);
         const video = await provider.upload(dataPath(c, job.video_path), 'source.mp4', 'video/mp4');
+        const referenceImages:string[]=[];
+        for(const file of job.face_paths||[]) {
+          const type=await validateImage(c,dataPath(c,file));
+          referenceImages.push(await provider.upload(dataPath(c,file),'face.'+type.extension,type.mime));
+        }
         // Persist BEFORE the billable request. A crash in this gap never auto-resubmits.
         phase = 'submitting';
         await db.query("UPDATE video_jobs SET status='submitting' WHERE id=$1", [job.id]);
-        const prediction = await provider.create({ model: job.model, mode: job.mode, orientation: job.orientation, prompt: job.prompt, image, video });
+        const prediction = await provider.create({ model: job.model, mode: job.mode, orientation: job.orientation, prompt: job.prompt, image, video,...(referenceImages.length?{referenceImages}:{}) });
         job.remote_id = prediction.id;
         await db.query("UPDATE video_jobs SET status='processing',remote_id=$2,attempts=0,next_poll_at=now() WHERE id=$1", [job.id, prediction.id]);
         phase = 'processing';
@@ -91,6 +101,10 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
       const seconds = (value:number) => value.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
       let warning: string|null = durationChanged
         ? `O Kling gerou ${seconds(outputDuration)} s de um original de ${seconds(job.duration_seconds)} s. Este é o resultado recebido, disponível para assistir e baixar.` : null;
+      if(job.model===REFERENCE_VIDEO_MODEL&&!durationChanged) {
+        try {await muxOriginalVideoAudio(c,temporary,dataPath(c,job.video_path),job.id,outputDuration);}
+        catch {warning='O vídeo foi salvo, mas não foi possível restaurar o áudio original. O áudio recebido da Replicate foi mantido.';}
+      }
       if (job.replace_voice && job.voice_status === 'ready') {
         if (durationChanged) {
           // The model may extract a different motion interval, not necessarily
@@ -102,7 +116,7 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
             await muxVideoVoice(c,temporary,dataPath(c,job.voice_path),job.id,outputDuration);
           } catch {
             // Optional voice postprocessing must not discard a paid video.
-            warning='O vídeo foi salvo, mas não foi possível aplicar a troca de voz. O áudio recebido do Kling foi mantido.';
+            warning=[warning,'O vídeo foi salvo, mas não foi possível aplicar a troca de voz.'].filter(Boolean).join(' ');
             job.voice_status='skipped';
           }
         }
@@ -132,8 +146,8 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
   }
 }
 
-async function cleanupInputs(c: Config, job: { video_path: string; image_path: string }) {
-  await Promise.all([job.video_path, job.image_path].map(file => rm(dataPath(c, file), { force: true }).catch(() => {})));
+async function cleanupInputs(c: Config, job: { video_path: string; image_path: string; face_paths?:string[] }) {
+  await Promise.all([job.video_path, job.image_path,...(job.face_paths||[])].map(file => rm(dataPath(c, file), { force: true }).catch(() => {})));
 }
 
 export function startVideoWorker(db: Db, c: Config, injectedProvider?: VideoProvider, voices?: VideoVoiceServices) {

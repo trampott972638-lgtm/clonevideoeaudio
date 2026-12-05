@@ -41,15 +41,37 @@ try {
   const navLabels=await nav.getByRole('button').allTextContents();
   assert.equal(navLabels.indexOf('Criar vídeo'),navLabels.indexOf('Preparar ambiente')+1);
   await page.getByRole('heading',{name:'Preparar ambiente',exact:true}).waitFor();
+  const references=page.getByRole('button',{name:'Ativar referências',exact:true});
+  assert.equal(await page.locator('#environment-references-upload').count(),0);
+  assert.equal(await page.locator('.video-form input[type=file]').count(),2);
+  await references.click();
+  const uploadReferences=page.getByLabel('Adicionar fotos de referência',{exact:true});
+  const photos=Array.from({length:10},(_,i)=>({name:`rosto-${i}.png`,mimeType:'image/png',buffer:png}));
+  await uploadReferences.setInputFiles(photos);
+  assert.equal(await page.locator('.reference-photo-list li').count(),10);
+  await uploadReferences.setInputFiles(photos[0]);
+  await page.getByText('Você pode adicionar até 10 fotos de referência.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.reference-photo-list li').count(),10);
+  await page.getByRole('button',{name:'Remover referência 1',exact:true}).click();
+  assert.equal(await page.locator('.reference-photo-list li').count(),9);
+  await page.getByRole('button',{name:'Desativar referências',exact:true}).click();
+  assert.equal(await page.locator('#environment-references-upload').count(),0);
+  await references.click();assert.equal(await page.locator('.reference-photo-list li').count(),0);
+  await uploadReferences.setInputFiles(photos);
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.setViewportSize({width:1365,height:1000});
   await page.getByLabel('Foto do rosto',{exact:true}).setInputFiles(fixture);
   await page.getByLabel('Print do cenário',{exact:true}).setInputFiles(fixture);
   const submitted=page.waitForResponse(r => r.url().endsWith('/api/environments')&&r.request().method()==='POST');
   await page.getByRole('button',{name:'Preparar ambiente',exact:true}).last().click();
-  assert.equal((await submitted).status(),202);
+  const response=await submitted;assert.equal(response.status(),202);const id=(await response.json()).id;
+  assert.equal((await db.query('SELECT reference_paths FROM environment_jobs WHERE id=$1',[id])).rows[0].reference_paths.length,10);
+  assert.equal(await page.locator('#environment-references-upload').count(),0);
   await page.getByText('Na fila',{exact:true}).waitFor();
   await nav.getByRole('button',{name:'Criar vídeo',exact:true}).click();
   await page.getByRole('heading',{name:'Criar vídeo',exact:true}).waitFor();
-  let calls=0;await environmentTick(db,c,{generate:async () => {calls++;return png;}});
+  let calls=0;await environmentTick(db,c,{generate:async (_scene,_face,_model,_size,references) => {calls++;assert.equal(references?.length,10);return png;}});
   await nav.getByRole('button',{name:'Preparar ambiente',exact:true}).click();
   await page.getByText('Ambiente pronto',{exact:true}).waitFor();
   const image=page.getByRole('img',{name:'Rosto aplicado ao cenário original'});
@@ -60,7 +82,7 @@ try {
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth<=window.innerWidth),true);
   assert.deepEqual(errors,[]);assert.equal(calls,1);
-  console.log('PASS: menu order, upload, navigation, saved preview, PNG download and mobile layout.');
+  console.log('PASS: optional top toggle, ten references, remove/clear/limit, ordered submission, menu order, saved preview, PNG download and mobile layout.');
 } finally {
   await browser.close();await new Promise<void>(resolve => server.close(() => resolve()));await engine.close();await rm(root,{recursive:true,force:true});
 }

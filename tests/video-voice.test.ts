@@ -151,9 +151,11 @@ test('video voice: same Zap STS conversion, rhythm, private selection and exactl
     await recoverVideoJobs(db,c);await due();await videoTick(db,c,remote,voices);
     assert.equal((await row(id)).status,'completed');assert.equal(stsCalls,count+1);await clear();
   });
-  await t.test('local mux failure retries with the same paid Kling result and converted voice',async () => {
+  await t.test('local mux failure still delivers the paid Kling result with an explicit voice warning',async () => {
     const count=stsCalls,paid=klingCalls,id=await enqueue(),block=dataPath(c,videoVoiceFiles(id)[3]);await mkdir(block);
-    await videoTick(db,c,remote,voices);assert.equal((await row(id)).status,'downloading');
+    await videoTick(db,c,remote,voices);assert.equal((await row(id)).status,'completed');
+    assert.equal((await row(id)).voice_status,'skipped');assert.match((await row(id)).warning,/não foi possível aplicar a troca de voz/);
+    assert.deepEqual(await readFile(dataPath(c,(await row(id)).output_path)),video);
     await rmdir(block);await recoverVideoJobs(db,c);await due();await videoTick(db,c,remote,voices);
     assert.equal((await row(id)).status,'completed');assert.equal(stsCalls,count+1);assert.equal(klingCalls,paid+1);await clear();
   });

@@ -42,7 +42,7 @@ try {
   const server = createApp(db, c, api, worker.isHealthy, zap).listen(
     c.PORT,
     "0.0.0.0",
-    () => console.log(`Vox disponível na porta ${c.PORT}`),
+    () => console.log(`CHOKITO PKS disponível na porta ${c.PORT}`),
   );
   server.requestTimeout = 300000;
   let shuttingDown = false;

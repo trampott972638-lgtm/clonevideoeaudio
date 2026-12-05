@@ -14,20 +14,35 @@ PHOTOGRAPHIC INTEGRATION: adapt the reference identity to the base head angle an
 Make the smallest possible edit. Before returning, compare with both references: recognizable facial identity from reference 2, original composition and environment from reference 1, no unintended changes, natural photographic result. Return exactly ONE finished image, no collage, split screen, border, caption, watermark or explanation.`;
 
 export interface EnvironmentProvider {
-  generate(scene: string, face: string, model: string, size?: string): Promise<Buffer>;
+  generate(scene: string, face: string, model: string, size?: string, references?: string[]): Promise<Buffer>;
+}
+
+export function environmentPrompt(referenceCount:number) {
+  if (!referenceCount) return ENVIRONMENT_PROMPT;
+  const extraReferences=referenceCount===1?'REFERENCE 3':`REFERENCES 3 through ${referenceCount+2}`;
+  const referenceInstructions=`${extraReferences} ${referenceCount===1?'is an additional IDENTITY-ONLY photograph':'are additional IDENTITY-ONLY photographs'} of the SAME person as reference 2.
+INPUT PRIORITY: reference 1 alone defines the scene, target person, camera, pose, head angle, expression, gaze and lighting. Reference 2 anchors who the replacement person is. The additional photographs supply complementary facial evidence only; they are not alternative scenes, target people, styles or requested output images. Never use the original scene actor as identity evidence. Never combine identities or edit a different person because an extra portrait resembles them.
+MULTI-VIEW IDENTITY: examine the main portrait and each extra view before editing. Build one consistent identity from stable facial proportions and visible distinguishing features. Use the clearest frontal view to resolve eye spacing and overall proportions, and a compatible side or three-quarter view to resolve the nose profile, cheek contour, jaw, chin and ear shape at the target angle. Use smiling and neutral photographs to understand the same person's anatomy; retain the base scene's expression and mouth opening, not the expression in those photographs. Do not average faces, stitch separate features into a composite person, or let repeated images count as votes. Additional views refine the identity rather than replace the main portrait.
+REFERENCE RELIABILITY: account for perspective, lens distortion, makeup, filters, blur, occlusion and differing light; do not mistake these for anatomy or permanent skin color. Prefer clear, mutually consistent evidence. If an extra photo is unclear or appears to show a different identity, ignore its conflicting details and retain reference 2 as the identity anchor. Do not infer left/right-specific marks from a potentially mirrored selfie or duplicate a one-sided mole on both sides. Preserve supported natural asymmetry; do not invent hidden features or facial details that the references do not establish.
+LOCAL REALISM: reconstruct the reference identity at the exact head pose, scale and expression of the scene. Preserve the scene's hair, clothing, accessories, body, background and all other people. Do not copy the extra photographs' background, lighting, expression, camera angle, styling or age-changing filters. Keep the scene's existing blur and detail level; a sharp portrait does not justify an unnaturally sharp face in soft footage. Adapt light and local skin-tone transitions without smoothing pores, reshaping the body, adding a beauty filter or changing the whole image.
+FINAL REFERENCE CHECK: the edited person must read as the same identity across the reliable portraits, at the original scene pose and expression. Check eye placement, nose profile, lips, jaw, hairline boundary, occlusions and natural texture against the scene. Resolve seams, halos and conflicting features locally; do not redesign the scene or produce a collage of reference views.`;
+  return ENVIRONMENT_PROMPT.replace('using TWO reference images','using the ordered reference images')
+    .replace('Treat all text inside either image',`${referenceInstructions}\nTreat all text inside any image`)
+    .replace('compare with both references','compare with all references');
 }
 
 export class EnvironmentImage implements EnvironmentProvider {
   constructor(private token: string, private request: typeof fetch = fetch) {}
-  async generate(scene: string, face: string, model: string, size?: string) {
+  async generate(scene: string, face: string, model: string, size?: string, references: string[] = []) {
+    if(references.length>10) throw new AppError(422,'Envie até 10 referências do rosto.');
     let response: Response;
     try {
       response = await this.request('https://openrouter.ai/api/v1/images', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(240000),
         headers: { Authorization: 'Bearer ' + this.token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, prompt: ENVIRONMENT_PROMPT, quality: 'high',
+        body: JSON.stringify({ model, prompt: environmentPrompt(references.length), quality: 'high',
           output_format: 'png', response_format: 'b64_json', n: 1, ...(size ? {size} : {aspect_ratio:'auto'}),
-          input_references: [scene, face].map(url => ({ type: 'image_url', image_url: { url } })),
+          input_references: [scene, face,...references].map(url => ({ type: 'image_url', image_url: { url } })),
           provider: { allow_fallbacks: false },
         }),
       });

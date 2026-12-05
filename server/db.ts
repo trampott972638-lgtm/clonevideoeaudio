@@ -192,6 +192,22 @@ export async function migrate(db: Db) {
       await client.query('ALTER TABLE video_jobs ADD COLUMN warning text, ADD COLUMN output_duration_seconds double precision');
       await client.query('INSERT INTO schema_migrations(version) VALUES(24)');
     }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=25')).rows.length) {
+      await client.query("ALTER TABLE video_jobs ADD COLUMN video_provider text NOT NULL DEFAULT 'replicate' CHECK(video_provider IN ('replicate','kling')), ADD COLUMN face_paths jsonb NOT NULL DEFAULT '[]', ADD COLUMN element_status text NOT NULL DEFAULT 'off' CHECK(element_status IN ('off','pending','submitting','processing','ready','uncertain')), ADD COLUMN element_task_id text, ADD COLUMN element_id text");
+      await client.query('INSERT INTO schema_migrations(version) VALUES(25)');
+    }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=26')).rows.length) {
+      // Retire the previous direct provider without ever replaying a paid task
+      // against Replicate. Preserve completed files and original request keys.
+      await client.query("UPDATE video_jobs SET status='uncertain',error='Integração de vídeo anterior removida. Este pedido não será reenviado. Identificador anterior: '||COALESCE(remote_id,element_task_id,id::text),finished_at=COALESCE(finished_at,now()) WHERE video_provider='kling' AND status<>'completed'");
+      await client.query("UPDATE video_jobs SET remote_id=NULL,remote_output=NULL WHERE video_provider='kling'");
+      await client.query('ALTER TABLE video_jobs DROP COLUMN video_provider, DROP COLUMN element_status, DROP COLUMN element_task_id, DROP COLUMN element_id');
+      await client.query('INSERT INTO schema_migrations(version) VALUES(26)');
+    }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=27')).rows.length) {
+      await client.query("ALTER TABLE environment_jobs ADD COLUMN reference_paths jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(reference_paths)='array' AND jsonb_array_length(reference_paths)<=10)");
+      await client.query('INSERT INTO schema_migrations(version) VALUES(27)');
+    }
   });
 }
 export const schema = `

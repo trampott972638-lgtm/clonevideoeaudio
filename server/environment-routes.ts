@@ -14,13 +14,13 @@ import { AppError } from './errors.js';
 export function environmentRoutes(db: Db, c: Config) {
   const router = Router();
   const fields = 'id,status,error,created_at,output_path IS NOT NULL AS has_image';
-  const upload = multer({ storage: uploadStorage({ ...c, MAX_TOTAL_MB: 20 }),
-    limits: { fileSize: 10 * 1024 * 1024, files: 2, fields: 0, parts: 2 },
+  const upload = multer({ storage: uploadStorage({ ...c, MAX_TOTAL_MB: 120 }),
+    limits: { fileSize: 10 * 1024 * 1024, files: 12, fields: 0, parts: 12 },
     fileFilter(_req, file, cb) {
       if (!['image/jpeg','image/png'].includes(file.mimetype)) return cb(new AppError(422,'Envie imagens JPG ou PNG.'));
       cb(null,true);
     },
-  }).fields([{name:'scene',maxCount:1},{name:'face',maxCount:1}]);
+  }).fields([{name:'scene',maxCount:1},{name:'face',maxCount:1},{name:'references',maxCount:10}]);
   router.get('/config', (_req,res) => res.json({enabled:!!c.OPENROUTER_API_KEY}));
   router.get('/', async (_req,res) => {
     res.json((await db.query(`SELECT ${fields} FROM environment_jobs WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 20`,[res.locals.userId])).rows);
@@ -40,7 +40,7 @@ export function environmentRoutes(db: Db, c: Config) {
       z.uuid().parse(req.get('idempotency-key'));
       await mkdir(dataPath(c,'uploads'),{recursive:true});
       upload(req,res,error => {
-        if (error) return next(error instanceof multer.MulterError ? new AppError(413,'Envie duas imagens JPG/PNG de até 10 MB cada.') : error);
+        if (error) return next(error instanceof multer.MulterError ? new AppError(413,'Envie o rosto, o cenário e até 10 referências opcionais, com até 10 MB por imagem.') : error);
         void enqueue().catch(next);
       });
     } catch(error) { next(error); }
@@ -52,7 +52,12 @@ export function environmentRoutes(db: Db, c: Config) {
         const scene = files?.scene?.[0], face = files?.face?.[0];
         if (!scene || !face) throw new AppError(422,'Envie a foto do rosto e o print do cenário.');
         await validateImage(c,scene.path); await validateImage(c,face.path);
-        const fingerprint = createHash('sha256').update(await readFile(scene.path)).update(await readFile(face.path)).digest('hex');
+        const references=files.references||[];
+        for(const reference of references) await validateImage(c,reference.path);
+        const hash=createHash('sha256').update(await readFile(scene.path)).update(await readFile(face.path));
+        // Keep the two-image fingerprint compatible with existing paid requests.
+        if(references.length) hash.update(':references:'+JSON.stringify(await Promise.all(references.map(async file=>createHash('sha256').update(await readFile(file.path)).digest('hex')))));
+        const fingerprint=hash.digest('hex');
         const result = await transaction(db,async client => {
           // Serialize with account deletion and all preparation admissions.
           await client.query('SELECT pg_advisory_xact_lock(827418)');
@@ -68,8 +73,8 @@ export function environmentRoutes(db: Db, c: Config) {
           if (Number((await client.query("SELECT count(*) AS total FROM environment_jobs WHERE status IN ('pending','processing')")).rows[0].total) >= 10)
             throw new AppError(429,'A fila de preparação está cheia. Aguarde um momento.');
           const id = randomUUID();
-          await client.query('INSERT INTO environment_jobs(id,owner_id,request_key,fingerprint,model,scene_path,face_path) VALUES($1,$2,$3,$4,$5,$6,$7)',
-            [id,res.locals.userId,req.get('idempotency-key'),fingerprint,ENVIRONMENT_MODEL,'uploads/'+scene.filename,'uploads/'+face.filename]);
+          await client.query('INSERT INTO environment_jobs(id,owner_id,request_key,fingerprint,model,scene_path,face_path,reference_paths) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+            [id,res.locals.userId,req.get('idempotency-key'),fingerprint,ENVIRONMENT_MODEL,'uploads/'+scene.filename,'uploads/'+face.filename,JSON.stringify(references.map(file=>'uploads/'+file.filename))]);
           return {id,existing:false};
         });
         accepted = !result.existing;

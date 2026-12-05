@@ -1,0 +1,7 @@
+BARATO
+KLING_MODEL="kwaivgi/kling-v3-motion-control"
+KLING_MODE="std"
+
+CARO
+KLING_MODEL=kwaivgi/kling-v3-motion-control
+KLING_MODE=pro

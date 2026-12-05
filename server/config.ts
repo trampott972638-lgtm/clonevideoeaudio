@@ -38,6 +38,7 @@ const envSchema = z.object({
     .default(15000),
   DATA_DIR: z.string().default("./data"),
   REPLICATE_API_TOKEN: z.preprocess(value => typeof value === 'string' ? value.trim() || undefined : value, z.string().min(1).optional()),
+  KLING_REFERENCE_MODEL: z.preprocess(value => typeof value === 'string' ? value.trim() || undefined : value, z.literal('kwaivgi/kling-v4.0').optional()),
   KLING_MODEL: z.enum(['kwaivgi/kling-v3-motion-control', 'kwaivgi/kling-v2.6-motion-control']).default('kwaivgi/kling-v3-motion-control'),
   KLING_MODE: z.enum(['std', 'pro']).default('pro'),
   KLING_ORIENTATION: z.enum(['video', 'image']).default('video'),
