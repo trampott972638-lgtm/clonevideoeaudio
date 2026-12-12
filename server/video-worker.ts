@@ -8,6 +8,7 @@ import { Kling, outputUrl, type VideoProvider } from './kling.js';
 import { validateImage, validateResult } from './video-media.js';
 import { extractVideoVoice, validateConvertedVoice, recoverConvertedVoice, muxVideoVoice, muxOriginalVideoAudio, videoVoiceFiles, cleanupVideoVoice } from './video-voice.js';
 import { REFERENCE_VIDEO_MODEL } from './video-reference.js';
+import { predictionFailure, safeVideoError, videoErrorContext } from './video-errors.js';
 
 export type VideoVoiceServices = {
   allowed(owner: string, voice: string): Promise<void>;
@@ -82,7 +83,7 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
         const prediction = await provider.get(job.remote_id);
         if (prediction.id !== job.remote_id) throw new AppError(502, 'Resposta de acompanhamento inválida.');
         if (prediction.status === 'failed' || prediction.status === 'canceled') {
-          throw new AppError(422, 'A geração foi encerrada pela Replicate. Confira os arquivos e o histórico na sua conta.');
+          throw new AppError(422,predictionFailure(prediction,[c.REPLICATE_API_TOKEN,c.OPENROUTER_API_KEY,c.ELEVENLABS_API_KEY]));
         }
         if (prediction.status !== 'succeeded') {
           if (!['starting','processing'].includes(prediction.status)) throw new AppError(503, 'Aguardando confirmação da Replicate.');
@@ -135,8 +136,9 @@ export async function videoTick(db: Db, c: Config, provider: VideoProvider, voic
           [job.id, phase === 'pending' ? 'pending' : phase, 'Conexão interrompida. Acompanhando a mesma geração, sem reenviar.']);
       } else {
         const uncertain = convertingVoice && (!cause || cause.uncertain) || phase === 'submitting' && (!cause || cause.uncertain) || !!job.remote_id && phase === 'processing' && (!cause || cause.status !== 422) || phase === 'downloading' && !!cause?.uncertain;
-        const message = cause?.message || 'Operação interrompida. Confira a geração na Replicate antes de repetir.';
-        await db.query("UPDATE video_jobs SET status=$2,error=$3,finished_at=now() WHERE id=$1", [job.id, uncertain ? 'uncertain' : 'failed', message]);
+        const message = safeVideoError(cause?.message,[c.REPLICATE_API_TOKEN,c.OPENROUTER_API_KEY,c.ELEVENLABS_API_KEY]) || 'Operação interrompida. Confira a geração na Replicate antes de repetir.';
+        const context=!convertingVoice?videoErrorContext(job):'';
+        await db.query("UPDATE video_jobs SET status=$2,error=$3,finished_at=now() WHERE id=$1", [job.id, uncertain ? 'uncertain' : 'failed', message+context]);
         if (convertingVoice) await db.query("UPDATE video_jobs SET voice_status='uncertain' WHERE id=$1",[job.id]);
         await cleanupInputs(c, job);
         if (!uncertain) await cleanupVideoVoice(c,job.id);

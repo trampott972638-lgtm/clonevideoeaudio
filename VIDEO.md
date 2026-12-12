@@ -49,6 +49,12 @@ Validação: `npm run build`, `npm test` e `npm run test:environment:ui`. Os tes
 
 Referências consultadas: https://openrouter.ai/openai/gpt-image-2.6-sunburst · https://openrouter.ai/docs/guides/overview/multimodal/image-generation · https://developers.openai.com/api/docs/guides/image-prompting
 
+## Diagnóstico de falhas de vídeo
+
+Falhas finais exibem o motivo retornado em `prediction.error`, com modelo, modo, duração original e ID da previsão. Respostas HTTP recusadas incluem código HTTP, etapa (upload, início ou consulta) e campos de erro conhecidos, inclusive validação estruturada. Os detalhes têm tamanho limitado e removem credenciais conhecidas, tokens, URLs de arquivos e caminhos locais; logs, cabeçalhos e entradas completas do provedor não são exibidos. Quando não existe motivo, a tela informa essa ausência sem atribuir a falha a saldo ou chave.
+
+O botão **Atualizar motivo do erro** consulta o ID original de um pedido encerrado. Usa `POST /api/videos/:id/diagnostic` com autenticação, proprietário e CSRF, e apenas `GET /v1/predictions/:id` na Replicate. Não envia arquivos, cria geração ou muda o status. Isso permite recuperar detalhes de pedidos antigos com mensagem genérica enquanto a Replicate mantiver o diagnóstico. Erros da chave do provedor nessa consulta não encerram a sessão do usuário no site. Não há novas variáveis nem migração de banco para esse diagnóstico.
+
 ## Ativação
 
 Na configuração secreta do servidor (Railway Variables ou `.env` local):

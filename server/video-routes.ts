@@ -14,8 +14,10 @@ import { validateVideo, validateReferenceVideo, validateImage, videoHasAudio } f
 import type { Zap } from './zap.js';
 import { videoVoiceFiles } from './video-voice.js';
 import { referenceVideoPrompt } from './video-reference.js';
+import { Kling } from './kling.js';
+import { predictionFailure, videoErrorContext } from './video-errors.js';
 
-const fields = 'id,status,error,warning,duration_seconds,output_duration_seconds,created_at,finished_at,replace_voice,voice_status,voice_name,model,output_path IS NOT NULL AS has_video';
+const fields = 'id,status,error,warning,duration_seconds,output_duration_seconds,created_at,finished_at,replace_voice,voice_status,voice_name,model,remote_id,output_path IS NOT NULL AS has_video';
 export const faceFields=['face_front','face_smile','face_left','face_right'] as const;
 const voiceId = z.string().regex(/^[\w-]+$/).max(200);
 async function digest(file: string) {
@@ -137,6 +139,25 @@ export function videoRoutes(db: Db, c: Config, zap: Pick<Zap,'voices'>) {
       if (!keep) await Promise.all(Object.values(files || {}).flat().map(file => rm(file.path, { force: true }).catch(() => {})));
     }
   }
+
+  router.post('/:id/diagnostic',async(req,res)=>{
+    const id=z.uuid().parse(req.params.id),owner=res.locals.userId;
+    const job=(await db.query('SELECT * FROM video_jobs WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL',[id,owner])).rows[0];
+    if(!job) throw new AppError(404,'Vídeo não encontrado.');
+    if(!['failed','uncertain'].includes(job.status)||!/^[a-zA-Z0-9_-]{1,100}$/.test(job.remote_id||'')) throw new AppError(409,'Este pedido não tem uma falha com ID disponível para consulta.');
+    if(!c.REPLICATE_API_TOKEN) throw new AppError(503,'Configure a chave da Replicate no servidor para consultar o motivo.');
+    // Read the original prediction only. Never create, retry, upload or download.
+    const prediction=await new Kling(c.REPLICATE_API_TOKEN).get(job.remote_id).catch(error=>{
+      // An upstream 401/403 is not a failure of the user's site session.
+      throw new AppError(502,error instanceof AppError?error.message:'Não foi possível consultar a Replicate.');
+    });
+    if(prediction.id!==job.remote_id) throw new AppError(502,'Resposta de acompanhamento inválida.');
+    if(!['failed','canceled'].includes(prediction.status)) throw new AppError(409,'A Replicate não informa uma falha final neste pedido. Confira seu status no histórico; esta consulta não reenviou o vídeo.');
+    const error=predictionFailure(prediction,[c.REPLICATE_API_TOKEN,c.OPENROUTER_API_KEY,c.ELEVENLABS_API_KEY])+videoErrorContext(job);
+    const updated=await db.query("UPDATE video_jobs SET error=$3 WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL AND status IN ('failed','uncertain') AND remote_id=$4 RETURNING id",[id,owner,error,job.remote_id]);
+    if(!updated.rows.length) throw new AppError(404,'Vídeo não encontrado.');
+    res.json({error});
+  });
 
   router.delete('/:id', async (req,res) => {
     const id = z.uuid().parse(req.params.id);

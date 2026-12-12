@@ -72,5 +72,16 @@ try {
   const downloading=page.waitForEvent('download');await page.getByRole('link',{name:'Baixar vídeo',exact:true}).click();
   const download=await downloading;assert.deepEqual(await readFile((await download.path())!),await readFile(path.join(root,(await db.query('SELECT output_path FROM video_jobs WHERE id=$1',[id])).rows[0].output_path)));
   assert.equal(creates,1);assert.deepEqual(errors,[]);
+  await db.query("UPDATE video_jobs SET status='failed',output_path=NULL,error='Erro antigo sem detalhe',remote_id='existing-failure' WHERE id=$1",[id]);
+  let diagnostics=0;
+  const detailed='A geração falhou. Motivo informado pelo provedor: Kling upstream service unavailable. ID na Replicate: existing-failure.';
+  await page.route('**/api/videos/*/diagnostic',route=>{diagnostics++;assert.equal(route.request().method(),'POST');return route.fulfill({json:{error:detailed}});});
+  await page.reload();await page.getByRole('button',{name:'Criar vídeo',exact:true}).click();
+  await page.getByRole('button',{name:'Atualizar motivo do erro',exact:true}).click();
+  await page.getByText(detailed,{exact:true}).waitFor();
+  assert.equal(diagnostics,1);assert.equal(creates,1,'diagnostics must not create another video');
+  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+  assert.deepEqual(errors,[]);
   console.log('PASS: optional four face inputs, minimum-photo validation, clearing on toggle, mobile layout, higher-cost notice and playable/downloadable result through Replicate.');
+  console.log('PASS: existing failure diagnostics refresh on screen without another generation, with mobile wrapping.');
 } finally {await browser.close();await new Promise<void>(resolve=>server.close(()=>resolve()));await engine.close();await rm(root,{recursive:true,force:true});}

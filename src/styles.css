@@ -1304,6 +1304,7 @@ main {
 .video-delete-button { background:#b42338; color:#fff; }
 .video-delete-button:hover { background:#941d2e; }
 .video-warning { color:#f2ce82; background:#302719; border:1px solid #69512a; padding:12px; border-radius:8px; line-height:1.5; }
+.video-result .inline-error { overflow-wrap:anywhere; }
 .video-face-references { margin:20px 0; padding:18px; border:1px solid var(--border); border-radius:10px; min-width:0; }
 .video-face-references legend { padding:0 8px; font-weight:600; }
 .reference-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }

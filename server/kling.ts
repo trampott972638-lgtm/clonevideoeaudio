@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AppError } from './errors.js';
+import { readVideoError, safeVideoError } from './video-errors.js';
 
 export type VideoPrediction = { id: string; status: string; output?: unknown; error?: unknown };
 export type KlingInput = { model: string; mode: string; orientation: string; prompt: string; image: string; video: string; referenceImages?:string[] };
@@ -45,13 +46,16 @@ export class Kling implements VideoProvider {
       throw new AppError(503, paid ? 'Envio sem confirmação. Confira a geração na Replicate antes de criar outro vídeo.' : 'Conexão com a Replicate indisponível. Tentaremos novamente.', paid);
     }
     if (!response.ok) {
-      await response.body?.cancel();
-      const message = response.status === 401 || response.status === 403 ? 'A chave da Replicate foi recusada. Confira a configuração no servidor.'
+      const detail=safeVideoError(await readVideoError(response),[this.token]);
+      const message = response.status === 401 ? 'A chave da Replicate foi recusada. Confira a configuração no servidor.'
+        : response.status === 403 ? 'A Replicate negou o acesso. Confira as permissões da chave e da conta.'
         : response.status === 402 ? 'Saldo insuficiente na Replicate. Adicione créditos para criar vídeos.'
+        : response.status === 404 ? 'A Replicate não encontrou este recurso na conta vinculada à chave. Confira o ID e o histórico.'
         : response.status === 429 ? 'Limite da Replicate atingido. Aguarde um momento.'
         : response.status === 422 || response.status === 400 ? 'A Replicate recusou os arquivos ou a configuração do vídeo.'
         : 'A Replicate está indisponível. Confira sua conta antes de repetir a geração.';
-      throw new AppError(response.status >= 500 ? 503 : response.status, message, paid && response.status >= 500);
+      const stage=path==='/files'?'envio dos arquivos':init.method==='POST'?'início da geração':'consulta da geração';
+      throw new AppError(response.status >= 500 ? 503 : response.status,`${message} Etapa: ${stage}. HTTP ${response.status}.${detail?` Detalhe da Replicate: ${detail}`:''}`, paid && response.status >= 500);
     }
     try { return await response.json(); }
     catch { throw new AppError(502, 'Resposta incompleta da Replicate. Confira a geração na sua conta.', paid); }

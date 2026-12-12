@@ -4,7 +4,7 @@ import { LoaderCircle } from './icons';
 import { VideoVoiceControls, type VideoVoiceSettings } from './video-voice-controls';
 import { SavedVideo } from './saved-video';
 
-type VideoJob = { id: string; status: string; error: string | null; warning?: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null; model?:string };
+type VideoJob = { id: string; status: string; error: string | null; warning?: string | null; has_video: boolean; created_at: string; replace_voice?: boolean; voice_status?: string; voice_name?: string | null; model?:string; remote_id?:string|null };
 type Limits = { enabled: boolean; faceReferencesEnabled?:boolean; maxVideoMB: number; maxImageMB: number; minSeconds: number; maxSeconds: number; referenceMaxSeconds?:number };
 const faceInputs=[['face_front','De frente, séria'],['face_smile','De frente, sorrindo'],['face_left','Lado esquerdo'],['face_right','Lado direito']] as const;
 const active = (job: VideoJob) => ['pending','preparing','submitting','processing','downloading'].includes(job.status);
@@ -17,6 +17,7 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
   const [video, setVideo] = useState<File | null>(null), [image, setImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
+  const [diagnosing,setDiagnosing]=useState(false);
   const [useFaces,setUseFaces]=useState(false),[faces,setFaces]=useState<Record<string,File>>({});
   const requestKey = useRef(crypto.randomUUID());
   const inFlight = useRef(false);
@@ -49,6 +50,20 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
 
   const latest = jobs[0];
   const pending = jobs.some(active);
+  const refreshDiagnostic=async()=>{
+    if(!latest||diagnosing) return;
+    const id=latest.id;setDiagnosing(true);setError('');
+    try {
+      const result=await api<{error:string}>('/videos/'+id+'/diagnostic',{method:'POST'});
+      if(!alive.current) return;
+      revision.current++;
+      setJobs(previous=>previous.map(job=>job.id===id?{...job,error:result.error}:job));
+    } catch(e) {
+      if(!alive.current) return;
+      if(e instanceof ApiError&&[401,403].includes(e.status)) onSessionExpired();
+      else setError((e as Error).message);
+    } finally {if(alive.current) setDiagnosing(false);}
+  };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!video || !image || inFlight.current || pending) return;
@@ -124,6 +139,9 @@ export function VideoPanel({ onSessionExpired }: { onSessionExpired: () => void 
       {latest.voice_status === 'skipped' && !latest.warning && <p className="video-help">O vídeo não tinha áudio. Nenhuma conversão de voz foi realizada.</p>}
       {latest.status === 'completed' && latest.voice_status === 'ready' && <p className="video-help">Voz aplicada: {latest.voice_name}</p>}
       {latest.error && <p className="inline-error" role="alert">{latest.error}</p>}
+      {latest.remote_id&&['failed','uncertain'].includes(latest.status)&&<button type="button" className="button" disabled={diagnosing||busy} onClick={refreshDiagnostic}>
+        {diagnosing?'Consultando motivo…':'Atualizar motivo do erro'}
+      </button>}
       {latest.warning && <p className="video-warning" role="status">{latest.warning}</p>}
       {latest.has_video && <SavedVideo key={latest.id} id={latest.id} onSessionExpired={onSessionExpired}
         onDeleted={() => {revision.current++;setJobs(previous => previous.filter(job => job.id!==latest.id));}} />}

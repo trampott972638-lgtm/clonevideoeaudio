@@ -241,8 +241,13 @@ test('video: real multipart validation, durable Kling workflow, authorization an
       await videoTick(db,c,provider({create:async () => { throw new AppError(status,'Mensagem de cobrança segura'); }}));
       assert.equal((await row(id)).status,'failed'); await clear();
     }
-    const id = await enqueue(); await videoTick(db,c,provider({get:async () => ({id:'remote123',status:'failed',error:'SECRET RESPONSE'})}));
-    assert.equal((await row(id)).status,'failed'); assert.equal((await row(id)).error.includes('SECRET'),false); await clear();
+    const id = await enqueue();let creates=0;
+    const failed=provider({create:async()=>{creates++;return {id:'remote123',status:'starting'};},get:async () => ({id:'remote123',status:'failed',error:`Kling backend unavailable; token=${c.REPLICATE_API_TOKEN}`})});
+    await videoTick(db,c,failed);
+    const saved=await row(id);assert.equal(saved.status,'failed');assert.match(saved.error,/Kling backend unavailable/);
+    assert.equal(saved.error.includes(c.REPLICATE_API_TOKEN),false);assert.match(saved.error,/ID na Replicate: remote123/);assert.match(saved.error,/kwaivgi\/kling-v3-motion-control/);
+    const visible=(await (await request('')).json()).find((job:any)=>job.id===id);assert.equal(visible.error,saved.error);
+    await recoverVideoJobs(db,c);await due();await videoTick(db,c,failed);assert.equal(creates,1);await clear();
   });
   await t.test('untrusted output and redirects cannot reach local network or leak API token', async () => {
     assert.throws(() => deliveryUrl('http://127.0.0.1/secret'));
@@ -253,6 +258,27 @@ test('video: real multipart validation, durable Kling workflow, authorization an
     await assert.rejects(remote.download('https://replicate.delivery/a',path.join(root,'blocked.part'))); assert.equal(count,1);
     const expired=new Kling('secret',async () => new Response(null,{status:410}));
     await assert.rejects(expired.download('https://replicate.delivery/expired',path.join(root,'expired.part')),error => error instanceof AppError && error.status===422 && /não está mais disponível/.test(error.message));
+  });
+  await t.test('diagnosing an existing failure is owner-only, CSRF protected and reads one existing prediction without generation',async()=>{
+    const id=await enqueue();await db.query("UPDATE video_jobs SET status='failed',remote_id='old-failed-id',error='Erro antigo sem motivo' WHERE id=$1",[id]);
+    const originalFetch=globalThis.fetch;let reads=0,unauthorized=false;
+    globalThis.fetch=async(input,init)=>{
+      const url=new URL(input instanceof Request?input.url:String(input));
+      if(url.hostname!=='api.replicate.com') return originalFetch(input,init);
+      reads++;assert.equal(init?.method||'GET','GET');assert.equal(url.pathname,'/v1/predictions/old-failed-id');
+      if(unauthorized) return Response.json({detail:'Invalid token'},{status:401});
+      return Response.json({id:'old-failed-id',status:'failed',error:`Kling internal server error; ${c.REPLICATE_API_TOKEN}`});
+    };
+    try {
+      assert.equal((await request('/'+id+'/diagnostic',{method:'POST'},b)).status,404);
+      assert.equal((await request('/'+id+'/diagnostic',{method:'POST',headers:{'x-csrf-token':'wrong'}})).status,403);assert.equal(reads,0);
+      const response=await request('/'+id+'/diagnostic',{method:'POST'});assert.equal(response.status,200,await response.clone().text());
+      const detail=(await response.json()).error;assert.match(detail,/Kling internal server error/);assert.doesNotMatch(detail,/fake-replicate/);assert.match(detail,/old-failed-id/);
+      assert.equal((await row(id)).error,detail);assert.equal((await row(id)).status,'failed');assert.equal(reads,1);
+      assert.equal(Number((await db.query('SELECT count(*) AS n FROM video_jobs')).rows[0].n),1);
+      unauthorized=true;assert.equal((await request('/'+id+'/diagnostic',{method:'POST'})).status,502);assert.equal((await request('')).status,200,'provider credentials must not log the user out');
+      assert.equal((await row(id)).error,detail);
+    } finally {globalThis.fetch=originalFetch;await clear();}
   });
   await t.test('HTTP provider errors redact credentials; lost paid response is explicitly uncertain', async () => {
     const input = {model:c.KLING_MODEL,mode:'pro',orientation:'video',prompt:'',image:'https://example.com/image.png',video:'https://example.com/video.mp4'};
