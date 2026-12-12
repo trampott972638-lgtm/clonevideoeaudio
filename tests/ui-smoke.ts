@@ -292,7 +292,7 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Visão geral', exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Zap', exact: true }).click();
   await page.getByRole('heading', { name: 'Zap', exact: true }).waitFor();
-  await page.getByText('Nenhuma conversa ainda.').waitFor();
+  await page.getByText('Conecte o WhatsApp para ver suas conversas.').waitFor();
   assert.equal(await page.locator('.zap-actions button').count(), 2);
   await page.getByRole('button', { name: 'Nova conversa', exact: true }).click();
   await page.getByLabel('Nome da pessoa').fill('Contato de teste');
@@ -450,6 +450,8 @@ try {
   await page.getByRole('button', { name: 'Reproduzir áudio recebido', exact: true }).click();
   assert.equal(await page.getByLabel('Áudio recebido', { exact: true }).evaluate(el => (el as HTMLAudioElement).paused), false);
   await page.getByRole('button', { name: 'Reproduzir áudio enviado', exact: true }).click();
+  // Audio play() resolves asynchronously; wait for its play handler to run.
+  await page.getByRole('button', { name: 'Pausar áudio enviado', exact: true }).waitFor();
   assert.equal(await page.getByLabel('Áudio recebido', { exact: true }).evaluate(el => (el as HTMLAudioElement).paused), true);
   await page.getByLabel('Enviar como texto').check();
   await page.getByLabel('Mensagem', { exact: true }).fill('Quero enviar esta resposta em texto.');

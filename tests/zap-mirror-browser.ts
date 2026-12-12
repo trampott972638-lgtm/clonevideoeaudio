@@ -26,6 +26,7 @@ const provider = new ElevenLabs('test', async url => {
 const zap = new Zap(db, config, provider);
 let connected = false;
 zap.connections.status = async () => ({ status: connected ? 'connected' : 'disconnected', code: null });
+zap.connections.disconnect = async () => {connected=false;};
 const now = Math.floor(Date.now() / 1000), ana = '5511999999999@s.whatsapp.net', bruno = '5511888888888@s.whatsapp.net';
 zap.connections.readState = async () => [{ jid: ana, timestamp: new Date((now - 86400) * 1000) }];
 await zap.connections.onHistory!(owner, { contacts: [{ id: ana, name: 'Ana da agenda' }, { id: bruno, name: 'Bruno da agenda' }, { id: '5511777777777@s.whatsapp.net', name: 'Contato sem mensagens' }], chats: [], messages: [
@@ -55,6 +56,7 @@ await new Promise<void>(resolve => server.once('listening', resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; config.APP_ORIGIN = origin;
 const executablePath = process.env.CHROME_PATH || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
 const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+let releaseLateMessages=()=>{};
 try {
   await mkdir('test-results', { recursive: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/Sao_Paulo' });
@@ -64,16 +66,14 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin);
   await page.getByRole('button', { name: 'Zap', exact: true }).click();
+  await page.getByText('Conecte o WhatsApp para ver suas conversas.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.zap-contact-row').count(),0,'saved contacts must not look like a live mirror while offline');
+  connected=true;
   await page.locator('.zap-contact-row').first().waitFor();
   assert.deepEqual(await page.locator('.zap-contact-details strong').allTextContents(), ['Bruno da agenda', 'Ana da agenda', 'Contato sem mensagens']);
   assert.equal(await page.locator('.zap-contact-avatar').first().textContent(), '');
   const anaRow = page.locator('.zap-contact-row').filter({ hasText: 'Ana da agenda' });
-  assert.equal(await anaRow.locator('.zap-contact-unread').textContent(), '2');
   assert.equal(await anaRow.locator('time').textContent(), 'Ontem');
-  assert.equal(await anaRow.locator('svg').count() >= 1, true);
-  await anaRow.locator('.zap-person-avatar img').evaluate(image => (image as HTMLImageElement).decode());
-  assert.ok(await anaRow.locator('img').evaluate(image => (image as HTMLImageElement).naturalWidth > 1 && image.getAttribute('src')?.includes('connection=disconnected')), 'offline starts with the neutral icon');
-  connected = true;
   await page.waitForFunction(() => !Array.from(document.querySelectorAll('.zap-contact-row')).find(row => row.querySelector('strong')?.textContent === 'Ana da agenda')?.querySelector('.zap-contact-unread'));
   await page.waitForFunction(() => {
     const row = Array.from(document.querySelectorAll('.zap-contact-row')).find(row => row.querySelector('strong')?.textContent === 'Ana da agenda');
@@ -114,6 +114,41 @@ try {
   await page.waitForFunction(() => !document.querySelector('.zap-contact-unread'));
   await zap.connections.onMessages!(owner, [{ key: { id: 'live-unread-b3', remoteJid: bruno }, messageTimestamp: now + 3, message: { conversation: 'Mensagem depois da leitura' } }]);
   await page.waitForFunction(() => document.querySelector('.zap-contact-unread')?.textContent === '1');
+  // A disconnected phone must hide an open mirror, stop its message polling,
+  // and reject a delayed response captured while it was still connected.
+  let releaseMessages!:()=>void,startedMessages!:()=>void,holdMessages=true,messageReads=0;
+  const messageGate=new Promise<void>(resolve=>{releaseMessages=resolve;releaseLateMessages=resolve;});
+  const messageReady=new Promise<void>(resolve=>{startedMessages=resolve;});
+  await page.route('**/api/zap/contacts/*/messages',async route=>{
+    messageReads++;const response=await route.fetch();
+    if(holdMessages) {holdMessages=false;startedMessages();await messageGate;}
+    await route.fulfill({response});
+  });
+  await page.locator('.zap-contact-row').filter({hasText:'Bruno da agenda'}).locator('.zap-contact').click();
+  await messageReady;connected=false;
+  await page.getByText('Conecte o WhatsApp para ver suas conversas.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.zap-contact-row').count(),0);
+  assert.equal(await page.locator('.zap-chat-modal').count(),0);
+  releaseMessages();await page.waitForTimeout(300);
+  const stoppedReads=messageReads;await page.waitForTimeout(5500);
+  assert.equal(messageReads,stoppedReads,'conversation polling must stop while offline');
+  assert.equal(await page.locator('.zap-contact-row').count(),0);
+  assert.equal(await page.locator('.zap-chat-modal').count(),0,'late messages must not restore the mirror');
+  const savedContacts=Number((await db.query('SELECT count(*) AS n FROM zap_contacts WHERE owner_id=$1',[owner])).rows[0].n);
+  const savedMessages=Number((await db.query('SELECT count(*) AS n FROM zap_messages WHERE owner_id=$1',[owner])).rows[0].n);
+  connected=true;await page.locator('.zap-contact-row').first().waitFor();
+  await page.getByRole('button',{name:'WhatsApp conectado',exact:true}).click();
+  await page.getByRole('button',{name:'Desconectar',exact:true}).click();
+  await page.getByText('Conecte o WhatsApp para ver suas conversas.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.zap-contact-row').count(),0);
+  await page.getByRole('button',{name:'Fechar',exact:true}).click();
+  await page.reload();await page.getByRole('button',{name:'Abrir menu',exact:true}).click();await page.getByRole('button',{name:'Zap',exact:true}).click();
+  await page.getByText('Conecte o WhatsApp para ver suas conversas.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.zap-contact-row').count(),0,'refresh while disconnected must stay offline');
+  connected=true;await page.locator('.zap-contact-row').first().waitFor();
+  assert.equal(await page.locator('.zap-contact-row').count(),savedContacts);
+  assert.equal(Number((await db.query('SELECT count(*) AS n FROM zap_messages WHERE owner_id=$1',[owner])).rows[0].n),savedMessages);
   assert.deepEqual(errors, []);
   console.log('Mirror browser checks passed: actual dates, history ordering, phonebook-only contacts, profile pictures, person fallback, older-message retrieval, same-second sequence, persistence and mobile layout.');
-} finally { await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); await zap.stop(); await engine.close(); await rm(root, { recursive: true, force: true }); }
+  console.log('PASS: disconnect by phone/button hides mirror, closes chat and stops polling; stale replies and reload cannot restore it; reconnect preserves history.');
+} finally { releaseLateMessages();await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); await zap.stop(); await engine.close(); await rm(root, { recursive: true, force: true }); }

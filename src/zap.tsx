@@ -20,6 +20,8 @@ function Dialog({ title, close, busy, children, dismissOnBackdrop = true, classN
 
 export function ZapPanel({ notify, onSessionExpired }: { notify: (text: string, error?: boolean) => void; onSessionExpired: () => void }) {
   const [state, setState] = useState<State | null>(null), [modal, setModal] = useState<'voice' | 'conversation' | 'connection' | 'delete-contact' | null>(null);
+  const connected=state?.connection.status==='connected';
+  const connectionLive=useRef(connected);connectionLive.current=connected;
   const [busy, setBusy] = useState(false), [voices, setVoices] = useState<ZapVoice[]>([]), [chosen, setChosen] = useState('');
   const [contact, setContact] = useState<Contact | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null);
@@ -33,15 +35,17 @@ export function ZapPanel({ notify, onSessionExpired }: { notify: (text: string, 
   const [hasOlder, setHasOlder] = useState(false), [loadingOlder, setLoadingOlder] = useState(false);
   const mergeMessages = (previous: Message[], next: Message[]) => [...new Map([...previous, ...next].map(message => [message.id, message])).values()].sort(compareChatMessages);
   const syncPhoneHistory = async (target: string, before?: string, manual = false) => {
-    if (historyBusy || sessionEnded.current) return false;
+    if (historyBusy || sessionEnded.current || !connectionLive.current) return false;
     const revision = conversationRevision.current; setHistoryBusy(true);
     try {
       const result = await api<{ requested: boolean }>(`/zap/contacts/${target}/history`, { method: 'POST' });
+      if(!alive.current||revision!==conversationRevision.current||!connectionLive.current) return false;
       if (!result.requested) { if (manual) notify('O WhatsApp ainda não disponibilizou mais histórico desta conversa.'); return false; }
       for (let attempt = 0; attempt < 15; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 1000));
-        if (!alive.current || revision !== conversationRevision.current || sessionEnded.current) return false;
+        if (!alive.current || revision !== conversationRevision.current || sessionEnded.current || !connectionLive.current) return false;
         const rows = await api<Message[]>(`/zap/contacts/${target}/messages${before ? '?before=' + before : ''}`);
+        if(!alive.current||revision!==conversationRevision.current||!connectionLive.current) return false;
         if (rows.length) { setMessages(previous => mergeMessages(previous, rows)); setHasOlder(rows.length === 100); return true; }
       }
       if (manual) notify('O WhatsApp não retornou mensagens anteriores agora.');
@@ -89,21 +93,30 @@ export function ZapPanel({ notify, onSessionExpired }: { notify: (text: string, 
     return () => { alive.current = false; clearInterval(timer); };
   }, []);
   useEffect(() => {
-    if (!contact || modal !== 'conversation') return;
+    if (!contact || modal !== 'conversation' || !connected) return;
     let cancelled = false, inFlight = false, first = true;
     const load = async () => {
-      if (sessionEnded.current || inFlight) return;
+      if (sessionEnded.current || inFlight || !connectionLive.current) return;
       inFlight = true;
       try {
         const latest = await api<Message[]>(`/zap/contacts/${contact.id}/messages`);
-        const rows = first ? latest : await fillChatGap(latestMessages.current, latest, id => cancelled || sessionEnded.current ? Promise.resolve([]) : api<Message[]>(`/zap/contacts/${contact.id}/messages?before=${id}`));
-        if (!cancelled) { setMessages(previous => mergeMessages(previous, rows)); if (first) { setHasOlder(rows.length === 100); if (rows.length < 100) void syncPhoneHistory(contact.id, rows[0]?.id); } first = false; }
+        const rows = first ? latest : await fillChatGap(latestMessages.current, latest, id => cancelled || sessionEnded.current || !connectionLive.current ? Promise.resolve([]) : api<Message[]>(`/zap/contacts/${contact.id}/messages?before=${id}`));
+        if (!cancelled&&connectionLive.current) { setMessages(previous => mergeMessages(previous, rows)); if (first) { setHasOlder(rows.length === 100); if (rows.length < 100) void syncPhoneHistory(contact.id, rows[0]?.id); } first = false; }
       } catch (e) { if (!cancelled) handleError(e); }
       finally { inFlight = false; if (!cancelled) setLoadingMessages(false); }
     };
     void load(); const timer = setInterval(() => void load(), 2500);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [contact?.id, modal]);
+  }, [contact?.id, modal, connected]);
+  useEffect(()=>{
+    if(connected) return;
+    conversationRevision.current++;
+    setHistoryBusy(false);setLoadingMessages(false);setLoadingOlder(false);
+    if(contact) {
+      setContact(null);setMessages([]);setHasOlder(false);setText('');
+      setModal(current=>current==='conversation'?null:current);
+    }
+  },[connected]);
   const action = async (fn: () => Promise<void>) => { if (sessionEnded.current) return; setBusy(true); try { await fn(); } catch (e) { handleError(e); } finally { setBusy(false); } };
   const changeConnection = async (fn: () => Promise<Connection>) => {
     connectionUpdating.current = true; connectionRevision.current++;
@@ -135,7 +148,7 @@ export function ZapPanel({ notify, onSessionExpired }: { notify: (text: string, 
     </div></div>
     <div className="zap-status"><button className="button zap-connect" onClick={() => setModal('connection')}>{connection?.status === 'connected' ? 'WhatsApp conectado' : connection?.status === 'connecting' ? 'Conectando WhatsApp…' : connection?.status === 'pairing' ? 'Concluir pareamento' : 'Conectar WhatsApp'}</button></div>
     <section className="panel zap-contacts" aria-label="Contatos">
-      {!state ? <p className="subtle">Carregando…</p> : !state.contacts.length ? <p className="subtle">Nenhuma conversa ainda.</p> : state.contacts.map(c => <div className={`zap-contact-row${(c.unread_count || 0) > 0 ? ' has-unread' : ''}`} key={c.id}><button className="zap-contact" type="button" onClick={() => openConversation(c)}><ContactAvatar url={c.avatar_url} refreshKey={connection?.status} /><span className="zap-contact-details"><strong>{c.name}</strong><span className="subtle">{[c.phone ? `+${c.phone}` : 'WhatsApp', c.last_kind === 'audio' ? 'Áudio' : c.last_message].filter(Boolean).join(' · ')}</span></span><span className="zap-contact-meta">{c.last_message_at && <time className="zap-contact-time" dateTime={c.last_message_at} title={new Date(c.last_message_at).toLocaleString('pt-BR')}>{contactTime(c.last_message_at)}</time>}{(c.unread_count || 0) > 0 && <span className="zap-contact-unread" aria-label={`${c.unread_count} ${c.unread_count === 1 ? 'mensagem não visualizada' : 'mensagens não visualizadas'}`}>{c.unread_count! > 99 ? '99+' : c.unread_count}</span>}</span></button><button type="button" className="zap-contact-delete" aria-label={`Excluir contato ${c.name}`} title="Excluir contato" disabled={busy} onClick={() => { setDeleteTarget(c); setModal('delete-contact'); }}><Trash2 size={15} /></button></div>)}
+      {!state ? <p className="subtle">Carregando…</p> : !connected ? <p className="subtle" role="status">Conecte o WhatsApp para ver suas conversas.</p> : !state.contacts.length ? <p className="subtle">Nenhuma conversa ainda.</p> : state.contacts.map(c => <div className={`zap-contact-row${(c.unread_count || 0) > 0 ? ' has-unread' : ''}`} key={c.id}><button className="zap-contact" type="button" onClick={() => openConversation(c)}><ContactAvatar url={c.avatar_url} refreshKey={connection?.status} /><span className="zap-contact-details"><strong>{c.name}</strong><span className="subtle">{[c.phone ? `+${c.phone}` : 'WhatsApp', c.last_kind === 'audio' ? 'Áudio' : c.last_message].filter(Boolean).join(' · ')}</span></span><span className="zap-contact-meta">{c.last_message_at && <time className="zap-contact-time" dateTime={c.last_message_at} title={new Date(c.last_message_at).toLocaleString('pt-BR')}>{contactTime(c.last_message_at)}</time>}{(c.unread_count || 0) > 0 && <span className="zap-contact-unread" aria-label={`${c.unread_count} ${c.unread_count === 1 ? 'mensagem não visualizada' : 'mensagens não visualizadas'}`}>{c.unread_count! > 99 ? '99+' : c.unread_count}</span>}</span></button><button type="button" className="zap-contact-delete" aria-label={`Excluir contato ${c.name}`} title="Excluir contato" disabled={busy} onClick={() => { setDeleteTarget(c); setModal('delete-contact'); }}><Trash2 size={15} /></button></div>)}
     </section>
     {modal === 'delete-contact' && deleteTarget && <Dialog title="Excluir contato" busy={busy} close={() => { setModal(null); setDeleteTarget(null); }}>
       <p className="zap-delete-description">Excluir <strong>{deleteTarget.name}</strong> e o histórico deste contato no Zap?</p>
@@ -181,14 +194,14 @@ export function ZapPanel({ notify, onSessionExpired }: { notify: (text: string, 
         }}
         onSave={() => void action(async () => { await api('/zap/voice', { method: 'PUT', body: JSON.stringify({ voiceId: chosen }) }); setState(s => s ? { ...s, voiceId: chosen } : s); setModal(null); })} />
     </Dialog>}
-    {modal === 'conversation' && <ZapConversation contact={state?.contacts.find(item => item.id === contact?.id) || contact} name={name} phone={phone} text={text} sendText={sendText} messages={messages}
+    {modal === 'conversation' && (!contact||connected) && <ZapConversation contact={state?.contacts.find(item => item.id === contact?.id) || contact} name={name} phone={phone} text={text} sendText={sendText} messages={messages}
       busy={busy} connected={connection?.status === 'connected'} hasVoice={!!state?.voiceId} voiceId={state?.voiceId || null} onSendRecording={sendMessage} loading={loadingMessages} hasOlder={hasOlder} loadingOlder={loadingOlder} historyBusy={historyBusy} onPhoneHistory={() => contact ? syncPhoneHistory(contact.id, messages[0]?.id, true) : Promise.resolve(false)}
       onName={value => { setName(value); key.current = crypto.randomUUID(); }} onPhone={value => { setPhone(value); key.current = crypto.randomUUID(); }}
       onText={value => { setText(value); key.current = crypto.randomUUID(); }} onSendText={value => { setSendText(value); key.current = crypto.randomUUID(); }}
       onClose={() => { conversationRevision.current++; setModal(null); }} onSessionError={handleError}
       onViewed={cursor => {
         const target = contact?.id;
-        if (!target || !alive.current || sessionEnded.current || document.visibilityState !== 'visible' || viewingContacts.current.has(target) || (viewedCursors.current.get(target) || 0n) >= BigInt(cursor)) return;
+        if (!target || !connectionLive.current || !alive.current || sessionEnded.current || document.visibilityState !== 'visible' || viewingContacts.current.has(target) || (viewedCursors.current.get(target) || 0n) >= BigInt(cursor)) return;
         viewingContacts.current.add(target);
         void api<{ contactId: string; unreadCount: number }>(`/zap/contacts/${target}/read`, { method: 'POST', body: JSON.stringify({ cursor }) }).then(result => {
           if (!alive.current || sessionEnded.current) return;
@@ -197,7 +210,7 @@ export function ZapPanel({ notify, onSessionExpired }: { notify: (text: string, 
         }).catch(handleError).finally(() => { viewingContacts.current.delete(target); });
       }}
       onOlder={async () => {
-        if (!contact || !messages.length || loadingOlder) return false;
+        if (!contact || !messages.length || loadingOlder || !connectionLive.current) return false;
         const revision = conversationRevision.current; setLoadingOlder(true);
         try { const rows = await api<Message[]>(`/zap/contacts/${contact.id}/messages?before=${messages[0].id}`); if (revision === conversationRevision.current) { setMessages(previous => mergeMessages(previous, rows)); setHasOlder(rows.length === 100); } return rows.length > 0; }
         catch (error) { if (revision === conversationRevision.current) { handleError(error); setMessages(previous => [...previous]); } return false; }
