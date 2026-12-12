@@ -149,7 +149,7 @@ export type Job = {
 };
 export type Session = {
   role: "admin" | "user";
-  user: { id: string; username: string; name: string } | null;
+  user: { id: string; username: string; name: string; menuAccess?:import('./menu-access').MenuAccess } | null;
   csrf: string;
   model: string;
   limits: {

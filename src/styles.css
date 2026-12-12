@@ -1315,6 +1315,13 @@ main {
 .reference-photo-list li { display:flex; align-items:center; gap:12px; min-width:0; border:1px solid var(--border); border-radius:8px; padding:10px; }
 .reference-photo-list span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .reference-remove { flex-shrink:0; background:transparent; border:0; color:inherit; cursor:pointer; text-decoration:underline; padding:6px; }
+.admin-menu-access { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:20px 0; padding:16px; border:1px solid var(--border); border-radius:10px; min-width:0; }
+.admin-menu-access legend { font-weight:600; padding:0 6px; }
+.admin-menu-access label { display:flex; align-items:flex-start; gap:9px; cursor:pointer; margin:0; }
+.admin-menu-access input { width:auto; flex-shrink:0; margin:4px 0 0; }
+.admin-menu-access strong,.admin-menu-access small { display:block; }
+.admin-menu-access small { margin-top:4px; color:var(--muted); line-height:1.5; }
+@media(max-width:600px) { .admin-menu-access { grid-template-columns:1fr; } }
 .video-face-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; margin:16px 0; }
 .video-face-input { min-width:0; }
 .video-face-input label { display:block; margin-bottom:8px; }

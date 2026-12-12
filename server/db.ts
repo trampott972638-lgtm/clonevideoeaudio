@@ -208,6 +208,10 @@ export async function migrate(db: Db) {
       await client.query("ALTER TABLE environment_jobs ADD COLUMN reference_paths jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(reference_paths)='array' AND jsonb_array_length(reference_paths)<=10)");
       await client.query('INSERT INTO schema_migrations(version) VALUES(27)');
     }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=28')).rows.length) {
+      await client.query(`ALTER TABLE users ADD COLUMN menu_access jsonb NOT NULL DEFAULT '{"voice":true,"zap":true,"video":true}'::jsonb`);
+      await client.query('INSERT INTO schema_migrations(version) VALUES(28)');
+    }
   });
 }
 export const schema = `

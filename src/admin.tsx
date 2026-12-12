@@ -1,6 +1,18 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { Brand } from './brand';
+import {allMenus,type MenuAccess} from './menu-access';
+
+function MenuOptions({value,onChange,disabled}:{value:MenuAccess;onChange:(value:MenuAccess)=>void;disabled:boolean}) {
+  const choices=[['voice','Clone de voz','Clonar voz e Gerar áudio'],['zap','Zap','Espelhamento do WhatsApp'],['video','Vídeo','Preparar ambiente, Criar vídeo e Vídeos']] as const;
+  return <fieldset className="admin-menu-access" disabled={disabled}>
+    <legend>Menus disponíveis</legend>
+    {choices.map(([id,label,description])=><label key={id}>
+      <input type="checkbox" checked={value[id]} onChange={event=>onChange({...value,[id]:event.target.checked})}/>
+      <span><strong>{label}</strong><small>{description}</small></span>
+    </label>)}
+  </fieldset>;
+}
 
 type User = {
   id: string;
@@ -10,6 +22,7 @@ type User = {
   deleting_at?: string | null;
   voice_count: number;
   audio_count: number;
+  menuAccess:MenuAccess;
 };
 type Data = { users: User[]; legacy: { voices: number; audios: number } };
 export function AdminPanel({
@@ -33,6 +46,8 @@ export function AdminPanel({
     [newPassword, setNewPassword] = useState(""),
     [claim, setClaim] = useState<User | null>(null);
   const [removing, setRemoving] = useState<User | null>(null);
+  const [menuAccess,setMenuAccess]=useState<MenuAccess>({...allMenus});
+  const [editingMenus,setEditingMenus]=useState<User|null>(null),[editAccess,setEditAccess]=useState<MenuAccess>({...allMenus});
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) onUnauthorized();
     else setError((e as Error).message);
@@ -107,10 +122,11 @@ export function AdminPanel({
               void run(async () => {
                 await api("/admin/users", {
                   method: "POST",
-                  body: JSON.stringify({ username, password }),
+                  body: JSON.stringify({ username, password,menuAccess }),
                 });
                 setUsername("");
                 setPassword("");
+                setMenuAccess({...allMenus});
                 setNotice("Acesso criado.");
               });
             }}
@@ -145,6 +161,7 @@ export function AdminPanel({
                 />
               </div>
             </div>
+            <MenuOptions value={menuAccess} onChange={setMenuAccess} disabled={busy}/>
             <button className="button primary" disabled={busy}>
               {busy ? "Aguarde…" : "Criar acesso"}
             </button>
@@ -170,6 +187,9 @@ export function AdminPanel({
                     </span>
                   </div>
                   <div className="admin-user-actions">
+                    <button className="button secondary" disabled={busy||!!user.deleting_at} onClick={()=>{
+                      setEditingMenus(user);setEditAccess({...user.menuAccess});setReset(null);setClaim(null);setRemoving(null);
+                    }}>Menus</button>
                     <button
                       className="button secondary"
                       disabled={busy || !!user.deleting_at}
@@ -209,6 +229,19 @@ export function AdminPanel({
             </div>
           )}
         </section>
+        {editingMenus&&<section className="panel admin-create" aria-label="Alterar menus">
+          <h2>Menus de {editingMenus.username}</h2>
+          <form onSubmit={event=>{event.preventDefault();if(busy)return;void run(async()=>{
+            await api('/admin/users/'+editingMenus.id,{method:'PATCH',body:JSON.stringify({menuAccess:editAccess})});
+            setEditingMenus(null);setNotice('Menus salvos. O usuário verá a alteração ao entrar ou recarregar a página.');
+          });}}>
+            <MenuOptions value={editAccess} onChange={setEditAccess} disabled={busy}/>
+            <div className="admin-user-actions">
+              <button className="button primary" disabled={busy}>Salvar menus</button>
+              <button type="button" className="text-button" disabled={busy} onClick={()=>setEditingMenus(null)}>Cancelar</button>
+            </div>
+          </form>
+        </section>}
         {removing && <section className="panel admin-create" aria-label="Excluir usuário">
           <h2>Excluir usuário</h2>
           <p>Excluir <strong>{removing.username}</strong> e todos os seus dados? Vozes clonadas, áudios, contatos, conversas e conexão WhatsApp serão removidos. Esta ação não pode ser desfeita.</p>

@@ -14,6 +14,7 @@ export const usernameSchema = z
   .max(64)
   .regex(/^[a-z0-9][a-z0-9._-]*$/);
 const userId = z.uuid();
+const menuAccessSchema=z.object({voice:z.boolean(),zap:z.boolean(),video:z.boolean()}).strict();
 export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
   const router = Router();
   router.use((_req, res, next) => {
@@ -23,7 +24,7 @@ export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
   });
   router.get("/users", async (_req, res) => {
     const { rows } =
-      await db.query(`SELECT u.id,u.username,u.name,u.active,u.deleting_at,u.created_at,
+      await db.query(`SELECT u.id,u.username,u.name,u.active,u.deleting_at,u.created_at,u.menu_access AS "menuAccess",
       (SELECT count(*)::int FROM voices v WHERE v.owner_id=u.id AND v.status<>'deleted') AS voice_count,
       (SELECT count(*)::int FROM jobs j JOIN voices v ON v.id=j.voice_id WHERE v.owner_id=u.id AND j.kind='generate' AND j.deleted_at IS NULL) AS audio_count
       FROM users u ORDER BY u.created_at DESC,u.id`);
@@ -39,6 +40,7 @@ export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
         username: usernameSchema,
         name: z.string().trim().min(1).max(100).optional(),
         password: z.string().min(1).max(256),
+        menuAccess:menuAccessSchema.default({voice:true,zap:true,video:true}),
       })
       .strict()
       .parse(req.body);
@@ -46,8 +48,8 @@ export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
       id = randomUUID();
     try {
       const { rows } = await db.query(
-        "INSERT INTO users(id,username,name,password_hash) VALUES($1,$2,$3,$4) RETURNING id,username,name,active,created_at",
-        [id, data.username, data.name || data.username, hash],
+        'INSERT INTO users(id,username,name,password_hash,menu_access) VALUES($1,$2,$3,$4,$5) RETURNING id,username,name,active,created_at,menu_access AS "menuAccess"',
+        [id, data.username, data.name || data.username, hash,JSON.stringify(data.menuAccess)],
       );
       res.status(201).json(rows[0]);
     } catch (error) {
@@ -62,10 +64,11 @@ export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
       .object({
         active: z.boolean().optional(),
         password: z.string().min(1).max(256).optional(),
+        menuAccess:menuAccessSchema.optional(),
       })
       .strict()
       .refine(
-        (data) => data.active !== undefined || data.password !== undefined,
+        (data) => data.active !== undefined || data.password !== undefined || data.menuAccess!==undefined,
       )
       .parse(req.body);
     const hash =
@@ -76,8 +79,8 @@ export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
       ).rows[0];
       if (!user) throw new AppError(404, "Acesso não encontrado.");
       const { rows } = await client.query(
-        "UPDATE users SET active=COALESCE($2,active),password_hash=COALESCE($3,password_hash) WHERE id=$1 RETURNING id,username,name,active,created_at",
-        [id, data.active ?? null, hash],
+        'UPDATE users SET active=COALESCE($2,active),password_hash=COALESCE($3,password_hash),menu_access=COALESCE($4::jsonb,menu_access) WHERE id=$1 RETURNING id,username,name,active,created_at,menu_access AS "menuAccess"',
+        [id, data.active ?? null, hash,data.menuAccess===undefined?null:JSON.stringify(data.menuAccess)],
       );
       // Blocked accounts and password changes invalidate every current session.
       if (data.active === false || hash)

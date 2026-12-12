@@ -80,7 +80,7 @@ export function requireAuth(db: Db, c: Config): RequestHandler {
     const selectedCookie = (preferredToken ? preferred : other) === 'admin' ? adminCookieName : cookieName;
     const { rows } = token
       ? await db.query(
-          "SELECT s.csrf,s.role,s.user_id,s.admin_version,u.username,u.name FROM sessions s LEFT JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND (s.role='admin' OR u.active=true)",
+          "SELECT s.csrf,s.role,s.user_id,s.admin_version,u.username,u.name,u.menu_access FROM sessions s LEFT JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND (s.role='admin' OR u.active=true)",
           [hashToken(token)],
         )
       : { rows: [] };
@@ -107,6 +107,7 @@ export function requireAuth(db: Db, c: Config): RequestHandler {
             id: rows[0].user_id,
             username: rows[0].username,
             name: rows[0].name,
+            menuAccess:rows[0].menu_access,
           }
         : null;
     next();

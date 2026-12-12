@@ -30,6 +30,7 @@ import { VideoLibrary } from './video-library';
 import { PrepareEnvironment } from './prepare-environment';
 import { Brand } from './brand';
 import { AppErrorBoundary } from './app-error-boundary';
+import {allMenus,visibleMenuPages,type MenuPage} from './menu-access';
 
 type Page = "overview" | "voices" | "generate" | "zap" | "prepare" | "video" | "videos";
 const labels: Record<Page, string> = {
@@ -291,7 +292,7 @@ function App() {
   const [session, setSession] = useState<Session | null>(null),
     [loading, setLoading] = useState(true),
     [bootError, setBootError] = useState("");
-  const [page, setPage] = useState<Page>("voices"),
+  const [selectedPage, setPage] = useState<Page>("voices"),
     [voices, setVoices] = useState<Voice[]>([]),
     [jobs, setJobs] = useState<Job[]>([]),
     [modal, setModal] = useState(false),
@@ -304,6 +305,9 @@ function App() {
     [busyDeleteAudio, setBusyDeleteAudio] = useState(false),
     [busyDelete, setBusyDelete] = useState(false);
   const dataEpoch = useRef(0);
+  const menuAccess=session?.user?.menuAccess??allMenus;
+  const availablePages=visibleMenuPages(menuAccess);
+  const page=availablePages.includes(selectedPage as MenuPage)?selectedPage:availablePages[0]??null;
   const resetUserData = useCallback(() => {
     dataEpoch.current++;
     setVoices([]);
@@ -339,6 +343,7 @@ function App() {
       .finally(() => setLoading(false));
   }, []);
   const refresh = useCallback(async () => {
+    if(!menuAccess.voice) return;
     const epoch = dataEpoch.current;
     try {
       const [v, j] = await Promise.all([
@@ -354,9 +359,9 @@ function App() {
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) invalidateUserSession();
       throw e;
     }
-  }, [invalidateUserSession]);
+  }, [invalidateUserSession,menuAccess.voice]);
   useEffect(() => {
-    if (!session || session.role !== "user" || adminPage) return;
+    if (!session || session.role !== "user" || adminPage || !menuAccess.voice) return;
     let alive = true;
     let failures = 0, ended = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -383,6 +388,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [toast]);
   const navigate = (p: Page) => {
+    if(!availablePages.includes(p as MenuPage)) return;
     setPage(p);
     setMobile(false);
   };
@@ -463,7 +469,7 @@ function App() {
       <aside className={"sidebar " + (mobile ? "open" : "")}>
         <Brand />
         <nav aria-label="Menu principal">
-          {(["voices", "generate", "zap", "prepare", "video", "videos"] as const).map((id) => (
+          {availablePages.map((id) => (
             <button
               key={id}
               className={"nav-item " + (page === id ? "active" : "")}
@@ -503,6 +509,7 @@ function App() {
           </button>
         </header>
         <main>
+          {!page&&<section className="panel"><h1>Nenhum menu disponível</h1><p>Peça ao administrador para liberar os menus deste acesso.</p></section>}
           {page === "overview" && (
             <>
               <div className="page-heading">
@@ -605,7 +612,7 @@ function App() {
           )}
         </main>
       </div>
-      {modal && (
+      {modal && menuAccess.voice && (
         <CloneModal
           limits={session.limits}
           onClose={() => setModal(false)}
@@ -623,7 +630,7 @@ function App() {
           }}
         />
       )}
-      {deleting && (
+      {deleting && menuAccess.voice && (
         <ConfirmDelete
           voice={deleting}
           busy={busyDelete}
@@ -649,7 +656,7 @@ function App() {
           }}
         />
       )}
-      {deletingAudio && (
+      {deletingAudio && menuAccess.voice && (
         <Modal
           label="Excluir áudio"
           busy={busyDeleteAudio}
