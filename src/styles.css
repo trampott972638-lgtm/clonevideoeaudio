@@ -1305,6 +1305,11 @@ main {
 .video-delete-button:hover { background:#941d2e; }
 .video-warning { color:#f2ce82; background:#302719; border:1px solid #69512a; padding:12px; border-radius:8px; line-height:1.5; }
 .video-result .inline-error { overflow-wrap:anywhere; }
+.talking-inputs { border:0; padding:0; margin:0; min-width:0; }
+.talking-mode,.talking-recorder { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0; }
+.talking-mode .is-active { border:1px solid #6a9dff; background:#203b66; }
+.talking-inputs textarea { width:100%; padding:14px; resize:vertical; }
+.talking-audio-preview { display:block; width:100%; margin:18px 0; }
 .video-face-references { margin:20px 0; padding:18px; border:1px solid var(--border); border-radius:10px; min-width:0; }
 .video-face-references legend { padding:0 8px; font-weight:600; }
 .reference-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }

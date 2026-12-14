@@ -6,6 +6,7 @@ import { dataPath } from './audio.js';
 import { AppError } from './errors.js';
 import type { Zap } from './zap.js';
 import { videoVoiceFiles } from './video-voice.js';
+import {talkingFiles} from './talking-photo-media.js';
 
 export class UserDeletion {
   private running = new Set<string>();
@@ -24,11 +25,14 @@ export class UserDeletion {
         await client.query('DELETE FROM sessions WHERE user_id=$1', [owner]);
         await client.query("UPDATE environment_jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE owner_id=$1 AND status='pending'", [owner]);
         await client.query("UPDATE video_jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE owner_id=$1 AND status='pending'", [owner]);
+        await client.query("UPDATE talking_photo_jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE owner_id=$1 AND status='pending'",[owner]);
         await client.query("UPDATE jobs SET status='failed',error='Acesso em exclusão.',finished_at=now() WHERE voice_id IN (SELECT id FROM voices WHERE owner_id=$1) AND status='pending'", [owner]);
         await client.query("UPDATE zap_messages SET status='failed',error='Acesso em exclusão.' WHERE owner_id=$1 AND status='pending'", [owner]);
         await client.query("UPDATE zap_recordings SET status='failed',error='Acesso em exclusão.' WHERE owner_id=$1 AND status='pending'", [owner]);
       });
       await this.zap.connections.revoke(owner);
+      if((await this.db.query("SELECT id FROM talking_photo_jobs WHERE owner_id=$1 AND status NOT IN ('pending','completed','failed','uncertain')",[owner])).rows.length)
+        throw new AppError(409,'O acesso foi encerrado. Aguarde a foto falante terminar e clique em Excluir novamente.');
       if ((await this.db.query("SELECT id FROM environment_jobs WHERE owner_id=$1 AND status='processing'",[owner])).rows.length)
         throw new AppError(409,'O acesso foi encerrado. Aguarde a preparação do ambiente terminar e clique em Excluir novamente.');
       if ((await this.db.query("SELECT id FROM video_jobs WHERE owner_id=$1 AND status IN ('preparing','submitting','processing','downloading')", [owner])).rows.length)
@@ -45,6 +49,9 @@ export class UserDeletion {
         this.db.query('SELECT id,audio_path FROM zap_previews WHERE owner_id=$1', [owner]),
       ]);
       const files = new Set<string>();
+      for(const job of (await this.db.query('SELECT id,image_path,input_path FROM talking_photo_jobs WHERE owner_id=$1',[owner])).rows) {
+        for(const file of [job.image_path,job.input_path,...Object.values(talkingFiles(job.id))])if(file)files.add(file);
+      }
       for (const image of (await this.db.query('SELECT scene_path,face_path,output_path,id,reference_paths FROM environment_jobs WHERE owner_id=$1',[owner])).rows) {
         for (const file of [image.scene_path,image.face_path,...(image.reference_paths||[]),image.output_path,`outputs/environment-${image.id}.png.part`,`outputs/environment-${image.id}.png`]) if (file) files.add(file);
       }

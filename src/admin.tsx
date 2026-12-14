@@ -4,7 +4,7 @@ import { Brand } from './brand';
 import {allMenus,type MenuAccess} from './menu-access';
 
 function MenuOptions({value,onChange,disabled}:{value:MenuAccess;onChange:(value:MenuAccess)=>void;disabled:boolean}) {
-  const choices=[['voice','Clone de voz','Clonar voz e Gerar áudio'],['zap','Zap','Espelhamento do WhatsApp'],['video','Vídeo','Preparar ambiente, Criar vídeo e Vídeos']] as const;
+  const choices=[['voice','Clone de voz','Clonar voz e Gerar áudio'],['zap','Zap','Espelhamento do WhatsApp'],['video','Vídeo','Preparar ambiente, Criar vídeo, Foto falante e Vídeos']] as const;
   return <fieldset className="admin-menu-access" disabled={disabled}>
     <legend>Menus disponíveis</legend>
     {choices.map(([id,label,description])=><label key={id}>

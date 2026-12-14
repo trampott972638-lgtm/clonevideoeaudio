@@ -41,7 +41,7 @@ try {
   await edit.getByRole('button',{name:'Salvar menus',exact:true}).click();
   await page.getByText('Menus salvos. O usuário verá a alteração ao entrar ou recarregar a página.',{exact:true}).waitFor();
   await userPage.reload();await userPage.getByRole('heading',{name:'Preparar ambiente',exact:true}).waitFor();
-  assert.deepEqual(await userPage.getByRole('navigation',{name:'Menu principal'}).getByRole('button').allTextContents(),['Preparar ambiente','Criar vídeo','Vídeos']);
+  assert.deepEqual(await userPage.getByRole('navigation',{name:'Menu principal'}).getByRole('button').allTextContents(),['Preparar ambiente','Criar vídeo','Foto falante','Vídeos']);
   await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await userContext.close();
   for(let mask=0;mask<8;mask++) {
@@ -52,7 +52,7 @@ try {
     const tab=await ctx.newPage();tab.on('pageerror',error=>errors.push(error.message));const requests:string[]=[];tab.on('request',req=>requests.push(new URL(req.url()).pathname));
     await tab.goto(origin);
     await tab.getByRole('heading',{name:menuAccess.voice?'Minhas vozes':menuAccess.zap?'Zap':menuAccess.video?'Preparar ambiente':'Nenhum menu disponível',exact:true}).waitFor();
-    const expected=[...(menuAccess.voice?['Clonar Voz','Gerar áudio']:[]),...(menuAccess.zap?['Zap']:[]),...(menuAccess.video?['Preparar ambiente','Criar vídeo','Vídeos']:[])];
+    const expected=[...(menuAccess.voice?['Clonar Voz','Gerar áudio']:[]),...(menuAccess.zap?['Zap']:[]),...(menuAccess.video?['Preparar ambiente','Criar vídeo','Foto falante','Vídeos']:[])];
     assert.deepEqual(await tab.getByRole('navigation',{name:'Menu principal'}).getByRole('button').allTextContents(),expected);
     if(!menuAccess.voice) {assert.equal(requests.includes('/api/voices'),false);assert.equal(requests.includes('/api/jobs'),false);}
     await ctx.close();

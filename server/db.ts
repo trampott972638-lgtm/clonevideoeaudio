@@ -212,6 +212,22 @@ export async function migrate(db: Db) {
       await client.query(`ALTER TABLE users ADD COLUMN menu_access jsonb NOT NULL DEFAULT '{"voice":true,"zap":true,"video":true}'::jsonb`);
       await client.query('INSERT INTO schema_migrations(version) VALUES(28)');
     }
+    if (!(await client.query('SELECT version FROM schema_migrations WHERE version=29')).rows.length) {
+      await client.query(`CREATE TABLE talking_photo_jobs (
+        id uuid PRIMARY KEY,owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        request_key uuid NOT NULL,fingerprint text NOT NULL,kind text NOT NULL CHECK(kind IN ('text','audio')),
+        text text,voice_id text NOT NULL,voice_name text NOT NULL,resolution text NOT NULL,
+        image_path text NOT NULL,input_path text,audio_path text,base_path text,
+        duration_seconds double precision,target_seconds integer,
+        status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','preparing','audio_submitting','video_submitting','video_processing','video_downloading','sync_submitting','sync_processing','sync_downloading','completed','failed','uncertain')),
+        video_id text,video_url text,sync_id text,sync_url text,error text,warning text,
+        attempts integer NOT NULL DEFAULT 0,next_poll_at timestamptz NOT NULL DEFAULT now(),
+        created_at timestamptz NOT NULL DEFAULT now(),finished_at timestamptz,
+        UNIQUE(owner_id,request_key)
+      )`);
+      await client.query('CREATE INDEX talking_photo_owner ON talking_photo_jobs(owner_id,created_at DESC)');
+      await client.query('INSERT INTO schema_migrations(version) VALUES(29)');
+    }
   });
 }
 export const schema = `

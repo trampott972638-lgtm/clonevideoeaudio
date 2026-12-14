@@ -28,12 +28,14 @@ import { ZapPanel } from "./zap";
 import { VideoPanel } from './video';
 import { VideoLibrary } from './video-library';
 import { PrepareEnvironment } from './prepare-environment';
+import {TalkingPhoto} from './talking-photo';
 import { Brand } from './brand';
 import { AppErrorBoundary } from './app-error-boundary';
 import {allMenus,visibleMenuPages,type MenuPage} from './menu-access';
 
-type Page = "overview" | "voices" | "generate" | "zap" | "prepare" | "video" | "videos";
+type Page = "overview" | "voices" | "generate" | "zap" | "prepare" | "video" | "talking" | "videos";
 const labels: Record<Page, string> = {
+  talking:'Foto falante',
   prepare: 'Preparar ambiente',
   video: 'Criar vídeo',
   videos: 'Vídeos',
@@ -576,6 +578,7 @@ function App() {
           {page === "zap" && <ZapPanel notify={notify} onSessionExpired={invalidateUserSession} />}
           {page === 'video' && <VideoPanel key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === 'prepare' && <PrepareEnvironment key={session.user?.id} onSessionExpired={invalidateUserSession} />}
+          {page === 'talking' && <TalkingPhoto key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === 'videos' && <VideoLibrary key={session.user?.id} onSessionExpired={invalidateUserSession} />}
           {page === "voices" && (
             <VoiceLibrary

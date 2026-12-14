@@ -7,6 +7,7 @@ import { createApp } from "./app.js";
 import { Zap } from "./zap.js";
 import { startVideoWorker } from './video-worker.js';
 import { startEnvironmentWorker } from './environment-worker.js';
+import {startTalkingPhotoWorker} from './talking-photo-worker.js';
 
 try {
   const c = parseConfig(process.env),
@@ -28,6 +29,8 @@ try {
     allowed: (owner,voice) => zap.allowed(owner,voice),
     convertVoice: (voice,input,output) => api.convertVoice(voice,input,output),
   });
+  const talkingWorker=startTalkingPhotoWorker(db,c,api,(owner,voice)=>zap.allowed(owner,voice));
+  talkingWorker.done.catch(()=>{console.error('Fila de fotos falantes indisponível. Verifique o banco e reinicie o serviço.');process.exit(1);});
   videoWorker.done.catch(() => {
     console.error('Worker de vídeos indisponível. Verifique o banco e reinicie o serviço.');
     process.exit(1);
@@ -52,12 +55,14 @@ try {
     worker.stop();
     videoWorker.stop();
     environmentWorker.stop();
+    talkingWorker.stop();
     server.close();
     const timeout = setTimeout(() => process.exit(1), 20000);
     timeout.unref();
     await worker.done;
     await videoWorker.done;
     await environmentWorker.done;
+    await talkingWorker.done;
     await zap.stop();
     await db.end();
     clearTimeout(timeout);
