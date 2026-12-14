@@ -29,7 +29,6 @@ function TalkingRecorder({disabled,onReady,onLocked}:{disabled:boolean;onReady:(
         try {
           const blob=new Blob(chunks,{type:rec.mimeType||'audio/webm'});
           const prepared=await prepareRecording(blob,{maxBytes:20*1024*1024,durationHint:(Date.now()-started.current)/1000,signal:abort.signal});
-          if(prepared.duration>30)throw new Error('A gravação excedeu 30 segundos. Grave uma fala um pouco menor.');
           if(alive.current&&!abort.signal.aborted)onReady(new File([prepared.blob],'gravacao.wav',{type:prepared.blob.type}));
         }catch(e){if(alive.current)setError((e as Error).message||'Não foi possível preparar a gravação.');}
         finally{if(alive.current){setPreparing(false);onLocked(false);}}
@@ -86,7 +85,7 @@ export function TalkingPhoto({onSessionExpired}:{onSessionExpired:()=>void}) {
   return <section className="video-panel talking-photo-panel">
     <div className="page-heading"><h1>Foto falante</h1></div>
     <form key={formVersion} className="video-form" onSubmit={submit} aria-busy={busy}>
-      <p className="video-help">Até 30 segundos. O fluxo cobra voz, animação e sincronização labial.</p>
+      <p className="video-help">Áudios maiores são cortados nos primeiros 30 segundos. O fluxo cobra voz, animação e sincronização labial.</p>
       <fieldset disabled={disabled||locked} className="talking-inputs">
         <label htmlFor="talking-image">Foto do cenário</label>
         <input id="talking-image" type="file" required accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={e=>{setImage(e.target.files?.[0]||null);changed();}}/>

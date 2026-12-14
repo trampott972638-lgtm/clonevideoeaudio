@@ -57,8 +57,8 @@ export function talkingPhotoRoutes(db:Db,c:Config) {
         const voice=(await db.query("SELECT name FROM voices WHERE owner_id=$1 AND elevenlabs_id=$2 AND status='ready'",[res.locals.userId,body.voiceId])).rows[0];
         if(!voice) throw new AppError(422,'Selecione uma voz clonada disponível nesta conta.');
         if(audio) {
-          const raw=await probe(c,audio.path,true);if(raw>30)throw new AppError(422,'O áudio deve ter até 30 segundos.');
-          prepared='uploads/'+audio.filename+'.flac';await prepareVoiceInput(c,audio.path,dataPath(c,prepared),{duration:31});
+          await probe(c,audio.path,true);
+          prepared='uploads/'+audio.filename+'.flac';await prepareVoiceInput(c,audio.path,dataPath(c,prepared),{duration:30});
           speechDuration(await probe(c,dataPath(c,prepared)));
         }
         const result=await transaction(db,async client=>{

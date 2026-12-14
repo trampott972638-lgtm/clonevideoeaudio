@@ -22,9 +22,20 @@ export async function measureTalkingSpeech(c:Config,voice:string,id:string) {
   const output=dataPath(c,talkingFiles(id).wav);
   // Decode first: MP3 container duration includes encoder padding and can
   // otherwise reject a genuine 30-second recording after the paid conversion.
-  await exec(c.FFMPEG_PATH,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',voice,'-map','0:a:0','-vn','-ac','1','-ar','48000','-c:a','pcm_s16le','-t','31','-y',output],{timeout:120000,maxBuffer:1024*1024,windowsHide:true})
+  const decode=()=>exec(c.FFMPEG_PATH,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',voice,'-map','0:a:0','-vn','-ac','1','-ar','48000','-c:a','pcm_s16le','-t','31','-y',output],{timeout:120000,maxBuffer:1024*1024,windowsHide:true})
     .catch(()=>{throw new AppError(422,'Não foi possível ler a fala salva. Nenhuma nova conversão foi solicitada.');});
-  return probe(c,output);
+  await decode();
+  const duration=await probe(c,output);
+  if(duration<=30)return duration;
+  // Keep the saved voice and every later stage on the same first 30 seconds.
+  // Reuse the atomic audio checkpoint so recovery never requests another voice.
+  const stage=dataPath(c,talkingFiles(id).audioPart);
+  await exec(c.FFMPEG_PATH,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',output,'-t','30','-c:a','libmp3lame','-b:a','192k','-f','mp3','-y',stage],{timeout:120000,maxBuffer:1024*1024,windowsHide:true});
+  await probe(c,stage);
+  await rename(stage,voice);
+  await decode();
+  const trimmed=await probe(c,output);speechDuration(trimmed);
+  return trimmed;
 }
 export async function syncAudio(c:Config,voice:string,id:string,target:number,speechSeconds:number) {
   const duration=speechSeconds;speechDuration(duration);

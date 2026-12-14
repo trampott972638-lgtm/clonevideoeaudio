@@ -14,7 +14,7 @@ import {createApp} from '../server/app.js';
 import {newSession,cookieName} from '../server/auth.js';
 import {TalkingReplicate,type TalkingProvider} from '../server/talking-photo-provider.js';
 import {talkingPhotoTick,recoverTalkingPhotos} from '../server/talking-photo-worker.js';
-import {talkingFiles,TALK_MODEL,LIPSYNC_MODEL} from '../server/talking-photo-media.js';
+import {talkingFiles,TALK_MODEL,LIPSYNC_MODEL,measureTalkingSpeech} from '../server/talking-photo-media.js';
 import {AppError} from '../server/errors.js';
 import {UserDeletion} from '../server/user-deletion.js';
 import {Zap} from '../server/zap.js';
@@ -29,7 +29,7 @@ test('Foto falante: three paid stages, original APIs preserved, private files an
   await exec(c.FFMPEG_PATH,['-v','error','-f','lavfi','-i','sine=frequency=440:duration=2','-y',wav]);
   await exec(c.FFMPEG_PATH,['-v','error','-i',wav,'-c:a','libmp3lame','-y',voice]);
   await exec(c.FFMPEG_PATH,['-v','error','-f','lavfi','-i','color=c=blue:s=360x360:r=16:d=3','-c:v','libx264','-pix_fmt','yuv420p','-y',video]);
-  await exec(c.FFMPEG_PATH,['-v','error','-f','lavfi','-i','sine=duration=31','-y',long]);
+  await exec(c.FFMPEG_PATH,['-v','error','-f','lavfi','-i','sine=duration=32','-y',long]);
   const png=await readFile(image),audio=await readFile(wav),mp4=await readFile(video);
   const owners=[randomUUID(),randomUUID()];
   for(const [i,id] of owners.entries()) {
@@ -68,10 +68,19 @@ test('Foto falante: three paid stages, original APIs preserved, private files an
       assert.deepEqual(await (await request('/talking-photos/voices')).json(),[{id:'voice0',name:'Minha voz 0'}]);
       assert.equal((await request('/talking-photos',{method:'POST',body:form(),headers:{'x-csrf-token':'bad'}},0,randomUUID())).status,403);
       assert.equal((await request('/talking-photos',{method:'POST',body:form('audio',Buffer.from('fake'))},0,randomUUID())).status,422);
-      assert.equal((await request('/talking-photos',{method:'POST',body:form('audio',await readFile(long))},0,randomUUID())).status,422);
       assert.equal((await request('/talking-photos',{method:'POST',body:form('text',audio,'voice1')},0,randomUUID())).status,422);
       const mixed=form();mixed.set('audio',new Blob([new Uint8Array(audio)],{type:'audio/wav'}),'speech.wav');assert.equal((await request('/talking-photos',{method:'POST',body:mixed},0,randomUUID())).status,422);
       assert.deepEqual(await readdir(dataPath(c,'uploads')),[]);
+      const longKey=randomUUID();
+      const response=await request('/talking-photos',{method:'POST',body:form('audio',await readFile(long))},0,longKey);
+      assert.equal(response.status,202,await response.clone().text());
+      const longId=(await response.json()).id,prepared=dataPath(c,(await row(longId)).input_path);
+      assert.equal(await probe(c,prepared),30);
+      // Compare decoded samples, proving we kept the beginning without speeding up.
+      const pcm=async(file:string)=> (await exec(c.FFMPEG_PATH,['-v','error','-i',file,'-t','30','-ar','48000','-ac','1','-f','s16le','pipe:1'],{encoding:'buffer',maxBuffer:4*1024*1024})).stdout;
+      assert.deepEqual(await pcm(prepared),await pcm(long));
+      assert.equal((await (await request('/talking-photos',{method:'POST',body:form('audio',await readFile(long))},0,longKey)).json()).id,longId);
+      await clear();
       const {id,key}=await enqueue();assert.equal((await (await request('/talking-photos',{method:'POST',body:form()},0,key)).json()).id,id);
       assert.equal((await request('/talking-photos',{method:'POST',body:form('audio')},0,key)).status,409);await clear();assert.equal(tts+sts,0);
     });
@@ -116,6 +125,23 @@ test('Foto falante: three paid stages, original APIs preserved, private files an
       let creates=0;const remote:TalkingProvider={upload:async()=>'https://api.replicate.com/v1/files/audio30',animate:async(_image,duration)=>{creates++;assert.equal(duration,30);return {id:'thirty',status:'starting'};},sync:async()=>{throw new Error('not ready');},get:async id=>({id,status:'processing'}),download:async()=>{throw new Error('not ready');}};
       await talkingPhotoTick(db,c,remote,{generate:speech.generate,convertVoice:async(_id,_input,output)=>copyFile(converted,output)},async()=>{});
       assert.equal((await row(id)).status,'video_processing',(await row(id)).error);assert.equal(creates,1);await clear();
+    });
+    await t.test('32-second generated speech is trimmed once and recovery reuses the same saved audio',async()=>{
+      const {id}=await enqueue(),file=dataPath(c,talkingFiles(id).audio);
+      const generated=path.join(root,'generated32.mp3');
+      await exec(c.FFMPEG_PATH,['-v','error','-i',long,'-c:a','libmp3lame','-y',generated]);
+      let calls=0,animations=0;
+      const remote:TalkingProvider={upload:async()=>'https://api.replicate.com/v1/files/trimmed',animate:async(_image,duration)=>{animations++;assert.equal(duration,30);return {id:'trimmed',status:'starting'};},sync:async()=>{throw new Error('not ready');},get:async id=>({id,status:'processing'}),download:async()=>{throw new Error('not ready');}};
+      await talkingPhotoTick(db,c,remote,{...speech,generate:async(_voice,_text,out)=>{calls++;await copyFile(generated,out);}},async()=>{});
+      assert.equal((await row(id)).status,'video_processing',(await row(id)).error);
+      assert.equal((await row(id)).duration_seconds,30);assert.equal(calls,1);assert.equal(animations,1);
+      const trimmed=await readFile(file);
+      await recoverTalkingPhotos(db,c);
+      assert.equal(await measureTalkingSpeech(c,file,id),30);
+      assert.deepEqual(await readFile(file),trimmed);
+      const shortId=randomUUID(),short=dataPath(c,talkingFiles(shortId).audio);
+      await copyFile(voice,short);assert.equal(await measureTalkingSpeech(c,short,shortId),2);
+      assert.deepEqual(await readFile(short),await readFile(voice));await clear();
     });
     await t.test('blocking an account between voice and animation stops the next paid stage',async()=>{
       const {id}=await enqueue(),remote=provider();
