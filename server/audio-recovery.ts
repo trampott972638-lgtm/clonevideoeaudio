@@ -196,6 +196,8 @@ export class AudioRecovery {
           new Date(job.finished_at || job.created_at).getTime() / 1000,
         ) + 600;
       const text = job.adjusted_text ?? job.payload.text;
+      // Voice conversion has no source text to safely match in TTS history.
+      if(job.payload.input)throw new AppError(404,'O áudio convertido não está disponível no armazenamento. Nenhuma nova conversão foi solicitada.');
       const version: SpeechVersion = job.speech_version ?? "v2";
       const history = await this.api.history(
         job.elevenlabs_id,

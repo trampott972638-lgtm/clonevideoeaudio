@@ -23,6 +23,8 @@ export type Job = {
     files?: string[];
     names?: string[];
     text?: string;
+    input?: string;
+    inputSeconds?: number;
     name?: string;
     previousStatus?: string;
   };
@@ -189,7 +191,7 @@ export async function runJob(
       let speechText = job.payload.text!;
       const speechVersion = job.speech_version ?? "v2";
       // Explicit opt-in snapshot: disabled jobs never instantiate or call an LLM.
-      if (job.adjust_text === true) {
+      if (!job.payload.input && job.adjust_text === true) {
         const service =
           textAdjustment ??
           new OpenRouterTextAdjustment({
@@ -206,14 +208,16 @@ export async function runJob(
       const source = dataPath(c, `outputs/${job.id}.source.mp3.part`);
       console.log(
         JSON.stringify({
-          event: "speech_generation_submitting",
+          event: job.payload.input ? 'audio_file_conversion_submitting' : "speech_generation_submitting",
           jobId: job.id,
           version: speechVersion,
-          model: SPEECH_MODELS[speechVersion].id,
+          model: job.payload.input ? 'eleven_multilingual_sts_v2' : SPEECH_MODELS[speechVersion].id,
           adjustText: job.adjust_text === true,
         }),
       );
-      await api.generate(
+      if(job.payload.input) {
+        await api.convertVoice(voice.elevenlabs_id,dataPath(c,job.payload.input),source);
+      } else await api.generate(
         voice.elevenlabs_id,
         speechText,
         source,
@@ -222,7 +226,7 @@ export async function runJob(
       );
       remoteSucceeded = true;
       console.log(
-        JSON.stringify({ event: "speech_generation_received", jobId: job.id }),
+        JSON.stringify({ event: job.payload.input ? 'audio_file_conversion_received' : "speech_generation_received", jobId: job.id }),
       );
       let outputDuration: number;
       try {
@@ -366,7 +370,7 @@ async function cleanupUploads(db: Db, c: Config) {
   lastCleanup = Date.now();
   await cleanupDeletedAudio(db, c);
   const { rows } = await db.query(
-    "SELECT payload FROM jobs WHERE kind='clone' AND status IN ('pending','processing')",
+    "SELECT payload FROM jobs WHERE status IN ('pending','processing')",
   );
   const retained = new Set(rows.flatMap((r) => r.payload.files || []));
   for (const file of await readdir(dataPath(c, "uploads"))) {

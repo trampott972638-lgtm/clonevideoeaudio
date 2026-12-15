@@ -24,7 +24,8 @@ import {
   requireAuth,
   verifyPassword,
 } from "./auth.js";
-import { dataPath } from "./audio.js";
+import { dataPath, probe } from "./audio.js";
+import { prepareVoiceInput } from './voice-input.js';
 import { AppError } from "./errors.js";
 import { ElevenLabs } from "./elevenlabs.js";
 import { uploadStorage } from "./upload.js";
@@ -326,6 +327,43 @@ export function createApp(
       }
     },
   );
+  const conversionUpload=multer({storage:uploadStorage(c),limits:{files:1,fileSize:20*1024*1024,fields:1,fieldSize:1024,parts:2}}).single('audio');
+  app.post('/api/generations/audio',async(req,res)=>{
+    const key=requestKey(req);
+    let prepared:string|undefined,retained=false;
+    try {
+      await new Promise<void>((resolve,reject)=>conversionUpload(req,res,error=>error?reject(error instanceof multer.MulterError?new AppError(error.code==='LIMIT_FILE_SIZE'?413:422,error.code==='LIMIT_FILE_SIZE'?'Envie um áudio de até 20 MB.':'Envie somente um áudio e selecione a voz clonada.'):error):resolve()));
+      const {voiceId}=z.object({voiceId:uuid}).strict().parse(req.body);
+      if(!req.file?.size)throw new AppError(422,'Envie um arquivo de áudio.');
+      const fingerprint=digest(JSON.stringify({kind:'generate-audio',voiceId,hash:await fileDigest(req.file.path)}));
+      // A repeated accepted upload must return its paid job even if the voice
+      // has since been removed. The same check is repeated under the queue lock.
+      const old=(await db.query('SELECT j.id,j.voice_id,j.fingerprint,v.owner_id FROM jobs j JOIN voices v ON v.id=j.voice_id WHERE j.request_key=$1',[key])).rows[0];
+      if(old){
+        if(old.owner_id!==res.locals.userId||old.fingerprint!==fingerprint)throw new AppError(409,'Esta solicitação já foi usada com outros dados.');
+        res.status(202).json({id:old.id,voice_id:old.voice_id,existing:true});return;
+      }
+      const voice=(await db.query("SELECT id FROM voices WHERE id=$1 AND owner_id=$2 AND status='ready' AND elevenlabs_id IS NOT NULL",[voiceId,res.locals.userId])).rows[0];
+      if(!voice)throw new AppError(404,'Voz clonada indisponível nesta conta.');
+      if(await probe(c,req.file.path,true)>300)throw new AppError(422,'O áudio deve ter até 5 minutos.');
+      prepared='uploads/'+req.file.filename+'.flac';
+      await prepareVoiceInput(c,req.file.path,dataPath(c,prepared));
+      const seconds=await probe(c,dataPath(c,prepared));
+      if(seconds<0.3||seconds>300)throw new AppError(422,'O áudio deve ter de 0,3 segundo a 5 minutos.');
+      const result=await enqueue(db,c,res.locals.userId,key,fingerprint,async client=>{
+        const current=(await client.query("SELECT id FROM voices WHERE id=$1 AND owner_id=$2 AND status='ready' AND elevenlabs_id IS NOT NULL FOR UPDATE",[voiceId,res.locals.userId])).rows[0];
+        if(!current)throw new AppError(409,'Selecione uma voz pronta para uso.');
+        const jobId=randomUUID();
+        await client.query("INSERT INTO jobs(id,kind,voice_id,payload,request_key,fingerprint) VALUES($1,'generate',$2,$3,$4,$5)",[jobId,voiceId,JSON.stringify({input:prepared,files:[prepared],inputSeconds:seconds}),key,fingerprint]);
+        return {id:jobId,voice_id:voiceId};
+      });
+      retained=!result.existing;
+      res.status(202).json(result);
+    }finally{
+      if(req.file?.path)await rm(req.file.path,{force:true}).catch(()=>{});
+      if(prepared&&!retained)await rm(dataPath(c,prepared),{force:true}).catch(()=>{});
+    }
+  });
   app.post("/api/generations", async (req, res) => {
     const { voiceId, text, adjustText, speechVersion } = z
       .object({

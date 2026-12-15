@@ -5,6 +5,7 @@ Painel privado para clonagem instantânea de voz e geração de áudio com Eleve
 ## Funcionalidades
 
 - Visão geral, biblioteca de vozes e geração de áudio.
+- Em Gerar áudio, escolha Texto ou Enviar áudio. Arquivos do WhatsApp (OGG/Opus), MP3, WAV e outros formatos reconhecidos são convertidos diretamente com a voz clonada usando o mesmo `eleven_multilingual_sts_v2` do Foto falante/Zap. Até 20 MB e 5 minutos, sem corte, transcrição ou ajuste de texto. O resultado aparece em Seus áudios, com reprodução, download e exclusão. Usa a `ELEVENLABS_API_KEY` existente; sem novas variáveis ou conexão com WhatsApp. A interpretação é preservada conforme a capacidade do provedor.
 - Upload de uma ou várias amostras, ou gravação pelo microfone do navegador.
 - Validação do conteúdo com FFprobe e conversão para MP3 com FFmpeg.
 - Vozes persistentes vinculadas ao `voice_id` da ElevenLabs; sem reclonagem para cada geração.

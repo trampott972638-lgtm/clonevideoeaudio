@@ -948,6 +948,9 @@ function Generate({
   onDeleteAudio: (job: Job) => void;
 }) {
   const [text, setText] = useState(""),
+    [inputMode,setInputMode]=useState<'text'|'audio'>('text'),
+    [audioFile,setAudioFile]=useState<File|null>(null),
+    [audioUrl,setAudioUrl]=useState(''),
     [speechVersion, setSpeechVersion] = useState<"v2" | "v4">("v2"),
     [adjustText, setAdjustText] = useState(false),
     [busy, setBusy] = useState(false);
@@ -956,6 +959,11 @@ function Generate({
     voice = ready.find((v) => v.id === selected),
     count = text.length;
   const textLimit = speechVersion === "v4" ? maxTextV4 : maxText;
+  const validInput=inputMode==='text'?!!text.trim()&&count<=textLimit:!!audioFile;
+  useEffect(()=>{
+    const url=audioFile?URL.createObjectURL(audioFile):'';setAudioUrl(url);
+    return ()=>{if(url)URL.revokeObjectURL(url);};
+  },[audioFile]);
   useEffect(() => {
     if (!ready.some((v) => v.id === selected)) setSelected(ready[0]?.id || "");
   }, [voices, selected, setSelected]);
@@ -968,10 +976,13 @@ function Generate({
         className="panel generation-form"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || !voice || !text.trim() || count > textLimit) return;
+          if (busy || !voice || !validInput) return;
           setBusy(true);
           try {
-            await api(
+            if(inputMode==='audio'){
+              const form=new FormData();form.set('voiceId',selected);form.set('audio',audioFile!);
+              await api('/generations/audio',{method:'POST',body:form},key.current);
+            }else await api(
               "/generations",
               {
                 method: "POST",
@@ -1028,6 +1039,20 @@ function Generate({
             Clonar voz
           </button>
         )}
+        <div className="talking-mode" role="group" aria-label="Forma de gerar áudio">
+          {([['text','Texto'],['audio','Enviar áudio']] as const).map(([mode,label])=><button key={mode} type="button" className={'button '+(inputMode===mode?'primary':'secondary')} aria-pressed={inputMode===mode} disabled={busy} onClick={()=>{if(mode===inputMode)return;setInputMode(mode);if(mode==='audio')setAudioFile(null);key.current=crypto.randomUUID();}}>{label}</button>)}
+        </div>
+        {inputMode==='audio'?<>
+          <label htmlFor="generation-audio">Arquivo de áudio</label>
+          <input id="generation-audio" type="file" accept="audio/*,.ogg,.opus,.mp3,.m4a,.wav,.flac,.webm,.aac,.mp4" required disabled={busy} onChange={e=>{
+            const file=e.target.files?.[0]||null;
+            if(file&&file.size>20*1024*1024){notify('Envie um áudio de até 20 MB.',true);e.target.value='';setAudioFile(null);}
+            else setAudioFile(file);
+            key.current=crypto.randomUUID();
+          }}/>
+          <p className="subtle">Troca a voz preservando a interpretação da gravação. Até 5 minutos.</p>
+          {audioUrl&&<audio controls preload="metadata" src={audioUrl} aria-label="Áudio enviado"/>}
+        </>:<>
         <label htmlFor="speech-text">Texto para gerar áudio</label>
         <textarea
           id="speech-text"
@@ -1067,14 +1092,16 @@ function Generate({
             <option value="v4">V4</option>
           </select>
         </div>
+        </>}
         <div className="generation-actions">
+          {inputMode==='text'&&
           <span className={count > textLimit ? "inline-error" : "subtle"}>
             {count.toLocaleString("pt-BR")} /{" "}
             {textLimit.toLocaleString("pt-BR")} caracteres
-          </span>
+          </span>}
           <button
             className="button primary"
-            disabled={busy || !voice || !text.trim() || count > textLimit}
+            disabled={busy || !voice || !validInput}
           >
             {busy && <LoaderCircle className="spin" size={20} />}{" "}
             {busy ? "Enviando…" : "Gerar áudio"}
