@@ -1,5 +1,5 @@
-// Only expose structured identifiers and our own explanations. Provider free
-// text can echo submitted speech, credentials or other private user content.
+// Prefer structured identifiers and our own explanations. Generic clone
+// rejections also need the provider's reason, with private values redacted.
 const reasons:Record<string,string>={
   quota_exceeded:'A cota da conta ElevenLabs foi esgotada. Confira o saldo e os limites da chave.',
   insufficient_credits:'O saldo da conta ElevenLabs é insuficiente para esta operação.',
@@ -38,7 +38,24 @@ async function errorBody(response:Response):Promise<any>{
   }catch{return undefined;}
   finally{clearTimeout(timer);void reader.cancel().catch(()=>{});}
 }
-export async function elevenLabsFailure(response:Response,endpoint:string,fallback:string,key:string){
+function cloneReason(value:unknown,secrets:string[]){
+  if(typeof value!=='string')return '';
+  let message=value;
+  for(const secret of secrets)if(secret)message=message.split(secret).join('[dado ocultado]');
+  return message.slice(0,8000)
+    .replace(/data:[^\s"'<>]+/gi,'[arquivo ocultado]')
+    .replace(/https?:\/\/[^\s"'<>]+/gi,'[URL ocultada]')
+    .replace(/\b(?:Bearer|Basic)\s+[^\s,;"'<>]+/gi,'[autorização ocultada]')
+    .replace(/\b(?:r8_|sk[_-])[a-z0-9_-]+/gi,'[credencial ocultada]')
+    .replace(/((?:api[_ -]?key|access[_ -]?token|authorization|password|secret)\s*["']?\s*[:=]\s*["']?)[^\s,;"'<>]+/gi,'$1[credencial ocultada]')
+    .replace(/(?:[a-z]:[\\/]|\/(?:tmp|home|app|data|workspace)\/)[^\s"'<>]+/gi,'[caminho ocultado]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[e-mail ocultado]')
+    .replace(/"[^"\r\n]*"|`[^`\r\n]*`/g,'[valor ocultado]')
+    .replace(/[a-z0-9+/=_-]{120,}/gi,'[dado ocultado]')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
+    .replace(/\s+/g,' ').trim().slice(0,800);
+}
+export async function elevenLabsFailure(response:Response,endpoint:string,fallback:string,key:string,privateValues:string[]=[]){
   const body=await errorBody(response),detail=body?.detail;
   const safe=(value:unknown,pattern:RegExp)=>typeof value==='string'&&pattern.test(value)&&(!key||!value.includes(key))&&!/^(?:sk_|sk-|r8_)/i.test(value)?value:'';
   const code=safe(detail?.code,/^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,12}$/)||safe(detail?.status,/^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,12}$/);
@@ -46,5 +63,9 @@ export async function elevenLabsFailure(response:Response,endpoint:string,fallba
   const operation=endpoint==='/v1/voices/add'?'Clonagem de voz':endpoint.startsWith('/v1/voice-changer/')?'Conversão de voz':endpoint.startsWith('/v1/text-to-')?'Geração por texto':'Operação ElevenLabs';
   const fields=['files','name','text','voice_id','model_id','voice_settings'];
   const param=fields.includes(detail?.param)?` Campo: ${detail.param}.`:'';
-  return `${operation}: ${code&&Object.hasOwn(reasons,code)?reasons[code]:fallback} HTTP ${response.status}.${code?` Código: ${code}.`:''}${param}${requestId?` ID ElevenLabs: ${requestId}.`:''}`;
+  // Only the message of a generic clone rejection, never input, validation
+  // payloads, arbitrary response fields or TTS text. No raw response logging.
+  const explanation=endpoint==='/v1/voices/add'&&response.status===400&&code==='bad_request'
+    ?cloneReason(detail?.message,[key,...privateValues]):'';
+  return `${operation}: ${code&&Object.hasOwn(reasons,code)?reasons[code]:fallback} HTTP ${response.status}.${code?` Código: ${code}.`:''}${explanation?` Motivo informado pela ElevenLabs: ${explanation}`:''}${param}${requestId?` ID ElevenLabs: ${requestId}.`:''}`;
 }

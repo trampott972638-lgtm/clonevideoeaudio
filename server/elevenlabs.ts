@@ -183,7 +183,9 @@ export class ElevenLabs {
       throw new AppError(
         502,
         await elevenLabsFailure(res,endpoint,messages[res.status] ||
-          "A ElevenLabs está indisponível. Confira a operação antes de repetir.",this.key),
+          "A ElevenLabs está indisponível. Confira a operação antes de repetir.",this.key,
+          endpoint==='/v1/voices/add'&&init.body instanceof FormData
+            ?[init.body.get('name'),init.body.get('description')].filter((value):value is string=>typeof value==='string'):[]),
         mutation && (res.status >= 500 || res.status === 408),
       );
     }
