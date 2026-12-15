@@ -6,6 +6,7 @@ import { AppError } from "./errors.js";
 import { SPEECH_MODELS, type SpeechVersion } from "./speech-models.js";
 import { voiceInputFile } from './voice-input.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { elevenLabsFailure } from './elevenlabs-errors.js';
 
 const BASE = "https://api.elevenlabs.io";
 // A moderate starting profile, not a promise of identical delivery for every
@@ -168,8 +169,7 @@ export class ElevenLabs {
       );
     }
     if (!res.ok) {
-      // Provider response bodies may contain user content; never expose or log them.
-      await res.body?.cancel();
+      // Read bounded structured diagnostics; never expose raw provider text.
       const messages: Record<number, string> = {
         400: "A ElevenLabs recusou os dados enviados.",
         401: "Chave ElevenLabs inválida. Confira a configuração do servidor.",
@@ -182,8 +182,8 @@ export class ElevenLabs {
       };
       throw new AppError(
         502,
-        messages[res.status] ||
-          "A ElevenLabs está indisponível. Confira a operação antes de repetir.",
+        await elevenLabsFailure(res,endpoint,messages[res.status] ||
+          "A ElevenLabs está indisponível. Confira a operação antes de repetir.",this.key),
         mutation && (res.status >= 500 || res.status === 408),
       );
     }
