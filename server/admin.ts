@@ -5,6 +5,8 @@ import type { Db } from "./db.js";
 import { transaction } from "./db.js";
 import { passwordHash } from "./auth.js";
 import { AppError } from "./errors.js";
+import type {Config} from './config.js';
+import {adminVoiceRoutes} from './admin-voices.js';
 
 export const usernameSchema = z
   .string()
@@ -15,13 +17,14 @@ export const usernameSchema = z
   .regex(/^[a-z0-9][a-z0-9._-]*$/);
 const userId = z.uuid();
 const menuAccessSchema=z.object({voice:z.boolean(),zap:z.boolean(),video:z.boolean()}).strict();
-export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>) {
+export function adminRoutes(db: Db, deleteUser: (id: string) => Promise<void>,c:Config,hasPreviewWork:(owner:string)=>boolean) {
   const router = Router();
   router.use((_req, res, next) => {
     if (res.locals.role !== "admin")
       throw new AppError(403, "Acesso restrito ao administrador.");
     next();
   });
+  router.use(adminVoiceRoutes(db,c,hasPreviewWork));
   router.get("/users", async (_req, res) => {
     const { rows } =
       await db.query(`SELECT u.id,u.username,u.name,u.active,u.deleting_at,u.created_at,u.menu_access AS "menuAccess",

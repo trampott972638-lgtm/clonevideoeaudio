@@ -305,7 +305,7 @@ export class ElevenLabs {
     } catch (e) {
       if (
         e instanceof AppError &&
-        e.message === "Voz não encontrada na ElevenLabs."
+        (e.message === "Voz não encontrada na ElevenLabs." || e.message.includes('HTTP 404.'))
       )
         return;
       throw e;

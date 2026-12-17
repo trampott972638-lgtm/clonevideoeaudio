@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { Brand } from './brand';
 import {allMenus,type MenuAccess} from './menu-access';
+import {AdminUserVoices} from './admin-user-voices';
 
 function MenuOptions({value,onChange,disabled}:{value:MenuAccess;onChange:(value:MenuAccess)=>void;disabled:boolean}) {
   const choices=[['voice','Clone de voz','Clonar voz e Gerar áudio'],['zap','Zap','Espelhamento do WhatsApp'],['video','Vídeo','Preparar ambiente, Criar vídeo, Foto falante e Vídeos']] as const;
@@ -46,6 +47,7 @@ export function AdminPanel({
     [newPassword, setNewPassword] = useState(""),
     [claim, setClaim] = useState<User | null>(null);
   const [removing, setRemoving] = useState<User | null>(null);
+  const [viewing,setViewing]=useState<User|null>(null);
   const [menuAccess,setMenuAccess]=useState<MenuAccess>({...allMenus});
   const [editingMenus,setEditingMenus]=useState<User|null>(null),[editAccess,setEditAccess]=useState<MenuAccess>({...allMenus});
   const fail = (e: unknown) => {
@@ -187,6 +189,7 @@ export function AdminPanel({
                     </span>
                   </div>
                   <div className="admin-user-actions">
+                    <button className="button secondary" disabled={busy||!!user.deleting_at} onClick={()=>{setViewing(user);setEditingMenus(null);setReset(null);setClaim(null);setRemoving(null);}}>Ver usuário</button>
                     <button className="button secondary" disabled={busy||!!user.deleting_at} onClick={()=>{
                       setEditingMenus(user);setEditAccess({...user.menuAccess});setReset(null);setClaim(null);setRemoving(null);
                     }}>Menus</button>
@@ -229,6 +232,7 @@ export function AdminPanel({
             </div>
           )}
         </section>
+        {viewing&&<AdminUserVoices key={viewing.id} userId={viewing.id} onClose={()=>setViewing(null)} onChanged={refresh} onUnauthorized={onUnauthorized}/>}
         {editingMenus&&<section className="panel admin-create" aria-label="Alterar menus">
           <h2>Menus de {editingMenus.username}</h2>
           <form onSubmit={event=>{event.preventDefault();if(busy)return;void run(async()=>{

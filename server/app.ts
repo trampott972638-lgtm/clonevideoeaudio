@@ -187,7 +187,7 @@ export function createApp(
     res.sendStatus(204);
   });
   const userDeletion = new UserDeletion(db, c, api, zap);
-  app.use("/api/admin", adminRoutes(db, id => userDeletion.remove(id)));
+  app.use("/api/admin", adminRoutes(db, id => userDeletion.remove(id),c,owner=>zap.hasPreviewWork(owner)));
   app.use("/api", (_req, res, next) => {
     if (res.locals.role !== "user")
       throw new AppError(

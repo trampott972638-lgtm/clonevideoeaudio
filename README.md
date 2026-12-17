@@ -13,6 +13,7 @@ Painel privado para clonagem instantânea de voz e geração de áudio com Eleve
 - Reprodução, duração, download em OGG/Opus e exclusão dos áudios gerados.
 - Exclusão de voz na ElevenLabs e no painel, com confirmação. Os áudios já gerados permanecem disponíveis.
 - Administração de acessos, login individual, bibliotecas isoladas, senhas com hash scrypt, sessões no PostgreSQL, CSRF e limitação de requisições.
+- No admin, **Ver usuário** mostra as vozes clonadas atuais, minutos históricos de amostras usadas na clonagem e minutos/quantidade de áudios gerados no Gerar áudio. É possível selecionar vozes e confirmar a exclusão pela fila existente, removendo da ElevenLabs e do painel. Áudios gerados e totais históricos são preservados; vozes ocupadas ou com operações incertas aguardam resolução. Não requer novas variáveis.
 - Fila persistente, proteção contra duplicação por chave de idempotência e tratamento de operações de resultado incerto.
 - Atualização de vozes para conferir disponibilidade e verificação na ElevenLabs.
 
